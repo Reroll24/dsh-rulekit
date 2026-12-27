@@ -62,3 +62,25 @@ export function optimisticRestoreMember(
     }
   })
 }
+
+/**
+ * Reorder a subset of members in place. Listed members are redistributed over
+ * the slots they already occupy, so members hidden behind global inheritance
+ * keep their original positions.
+ */
+export function optimisticReorder(state: AppState, targetId: string, ruleIds: readonly string[], nowIso: string): AppState {
+  return withTarget(state, targetId, (target) => {
+    const byId = new Map(target.members.map((item) => [item.ruleId, item]))
+    const listed = new Set(ruleIds)
+    if (listed.size !== ruleIds.length || ruleIds.some((id) => !byId.has(id))) return target
+    let cursor = 0
+    const members = target.members.map((item) => listed.has(item.ruleId) ? byId.get(ruleIds[cursor++]!)! : item)
+    if (members.every((item, index) => item === target.members[index])) return target
+    return {
+      ...target,
+      members,
+      revision: target.revision + 1,
+      updatedAt: nowIso,
+    }
+  })
+}
