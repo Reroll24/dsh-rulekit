@@ -22,6 +22,7 @@ import type { FileSnapshot, WritebackPort } from '../writeback/port.ts'
 import { keyCase } from './paths.ts'
 import {
   candidateRuleIds,
+  compactVersions,
   globalEffectiveMembers,
   materializedIds,
   nameKey,
@@ -29,10 +30,10 @@ import {
   normalizePolicy,
   normalizeRuleInput,
   normalizeTaxonomyName,
+  promoteVersion,
   pruneVersions,
   RESOLVED_RETENTION,
   sameEditable,
-  snapshotOf,
   summaryFromBody,
   toRuleView,
   usageOfRule,
@@ -329,6 +330,18 @@ export class RulekitEngine {
       }
       const nowMs = this.now()
       const now = this.iso(nowMs)
+      const existing = [...current.versions].sort((a, b) => b.seq - a.seq).find((version) => sameEditable(version, normalized))
+      if (existing !== undefined) {
+        const next: RuleRecord = {
+          ...current,
+          ...normalized,
+          tagIds: [...normalized.tagIds],
+          updatedAt: now,
+          revision: current.revision + 1,
+          versions: pruneVersions(promoteVersion(current.versions, existing.id, { createdAt: now, reason: 'save' }), nowMs, this.retention),
+        }
+        return this.commit([{ table: 'rules', id, value: next }], `已保存规则「${next.title}」，相同内容的历史版本已提升为最新。`)
+      }
       const version = nextVersion(current, normalized, { id: this.newId(), createdAt: now, reason: 'save' })
       const next: RuleRecord = {
         ...current,
@@ -386,12 +399,9 @@ export class RulekitEngine {
       const current = this.store.getRule(id)
       if (current === undefined) throw new DomainError('NOT_FOUND', '这条规则不存在。')
       if (current.status !== 'deleted') throw new DomainError('CONFLICT', '这条规则当前不在「已删除」中。')
-      const nowMs = this.now()
-      const now = this.iso(nowMs)
+      const now = this.iso()
       const restoredStatus = current.statusBeforeDelete ?? 'disabled'
       const draft: RuleRecord = { ...current, status: restoredStatus, statusBeforeDelete: null, updatedAt: now, revision: current.revision + 1 }
-      const version = nextVersion(current, snapshotOf(current), { id: this.newId(), createdAt: now, reason: 'restore' })
-      draft.versions = pruneVersions([...current.versions, version], nowMs, this.retention)
       return this.commit([{ table: 'rules', id, value: draft }], `已恢复规则「${draft.title}」。`)
     })
   }
@@ -413,20 +423,32 @@ export class RulekitEngine {
       }
       const nowMs = this.now()
       const now = this.iso(nowMs)
-      const newVersion = nextVersion(current, snapshot, {
-        id: this.newId(),
-        createdAt: now,
-        reason: 'restore',
-        restoredFromVersionId: versionId,
-      })
+      if (sameEditable(current, snapshot)) {
+        return { message: '当前内容已与所选版本一致，未生成新版本。', write: { status: 'unchanged', at: now } }
+      }
+      const matching = [...current.versions].sort((a, b) => b.seq - a.seq).find((item) => sameEditable(item, snapshot))
+      let versions: RuleVersion[]
+      if (matching !== undefined) {
+        versions = promoteVersion(current.versions, matching.id, { createdAt: now, reason: 'restore' })
+      } else {
+        versions = [...current.versions, nextVersion(current, snapshot, {
+          id: this.newId(),
+          createdAt: now,
+          reason: 'restore',
+          restoredFromVersionId: versionId,
+        })]
+      }
       const next: RuleRecord = {
         ...current,
         ...snapshot,
         updatedAt: now,
         revision: current.revision + 1,
-        versions: pruneVersions([...current.versions, newVersion], nowMs, this.retention),
+        versions: pruneVersions(versions, nowMs, this.retention),
       }
-      return this.commit([{ table: 'rules', id, value: next }], `已将规则「${next.title}」恢复到第 ${version.seq} 版，并生成新版本。`)
+      const message = matching !== undefined
+        ? `已将规则「${next.title}」恢复到第 ${version.seq} 版的内容，并将该版本提升为最新。`
+        : `已将规则「${next.title}」恢复到第 ${version.seq} 版，并生成新版本。`
+      return this.commit([{ table: 'rules', id, value: next }], message)
     })
   }
 
@@ -638,6 +660,38 @@ export class RulekitEngine {
     })
   }
 
+  /**
+   * Reorder the listed members over the slots they currently occupy. The
+   * list may be a subset (for example visible local members while redundant
+   * ones stay shadowed); unlisted members keep their positions unchanged.
+   */
+  async reorderMembers(targetId: string, rawOrder: unknown, expectedTargetRevision?: number): Promise<MutationOutcome> {
+    return this.exclusive(async () => {
+      const existing = this.store.getTarget(targetId)
+      if (existing === undefined) throw new DomainError('NOT_FOUND', '目标组合不存在。')
+      if (expectedTargetRevision !== undefined && existing.revision !== expectedTargetRevision) {
+        throw new DomainError('STALE_REVISION', '目标组合已被其他操作更新，请刷新后重试。', { currentRevision: existing.revision })
+      }
+      if (!Array.isArray(rawOrder) || rawOrder.some((id) => typeof id !== 'string')) {
+        throw new DomainError('VALIDATION', '规则顺序格式无效。')
+      }
+      const order = rawOrder as string[]
+      const byId = new Map(existing.members.map((item) => [item.ruleId, item]))
+      if (new Set(order).size !== order.length || order.some((id) => !byId.has(id))) {
+        throw new DomainError('VALIDATION', '成员顺序与当前目标不一致，请刷新后重试。')
+      }
+      const listed = new Set(order)
+      let cursor = 0
+      const members = existing.members.map((item) => listed.has(item.ruleId) ? byId.get(order[cursor++]!)! : item)
+      if (members.every((item, index) => item === existing.members[index])) {
+        return { message: '规则顺序没有变化。', write: { status: 'unchanged', at: this.iso() } }
+      }
+      const now = this.iso()
+      const next: TargetRecord = { ...existing, members, revision: existing.revision + 1, updatedAt: now }
+      return this.commit([{ table: 'targets', id: targetId, value: next }], '已调整规则顺序。')
+    })
+  }
+
   async preview(target: TargetView): Promise<TargetPreview> {
     const maps = this.loadMaps()
     const stored = maps.targets.get(target.id)
@@ -706,6 +760,17 @@ export class RulekitEngine {
       const maps = this.loadMaps()
       const repaired: string[] = []
       const issues: Array<{ targetId: string; message: string }> = []
+      for (const rule of maps.rules.values()) {
+        const versions = compactVersions(rule.versions)
+        if (versions.length === rule.versions.length) continue
+        try {
+          const compacted: RuleRecord = { ...rule, versions }
+          await this.store.putRule(compacted)
+          maps.rules.set(rule.id, compacted)
+        } catch (error) {
+          issues.push({ targetId: `rule:${rule.id}`, message: `版本去重失败：${errorText(error)}` })
+        }
+      }
       for (const view of views) {
         const stored = maps.targets.get(view.id)
         if (stored === undefined) continue

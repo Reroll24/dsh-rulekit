@@ -134,6 +134,7 @@ export type RouteMatch =
   | { name: 'member-add'; targetId: string }
   | { name: 'member-toggle'; targetId: string; ruleId: string }
   | { name: 'member-remove'; targetId: string; ruleId: string }
+  | { name: 'member-reorder'; targetId: string }
   | { name: 'target-preview'; targetId: string }
 
 export function matchRoute(method: string, pathname: string, prefix: string): RouteMatch | null {
@@ -165,13 +166,22 @@ export function matchRoute(method: string, pathname: string, prefix: string): Ro
     return { name: 'version-restore', id: parts[1]!, versionId: parts[3]! }
   }
   if (parts.length === 1 && parts[0] === 'categories' && method === 'POST') return { name: 'category-create' }
-  if (method === 'POST' && parts.length === 3 && parts[0] === 'categories' && parts[2] === 'rename') return { name: 'category-rename', id: parts[1]! }
+  if (method === 'POST' && parts[0] === 'categories') {
+    if (parts.length === 2) return { name: 'category-rename', id: parts[1]! }
+    if (parts.length === 3 && parts[2] === 'rename') return { name: 'category-rename', id: parts[1]! }
+  }
   if (method === 'POST' && parts.length === 3 && parts[0] === 'categories' && parts[2] === 'delete') return { name: 'category-delete', id: parts[1]! }
   if (parts.length === 1 && parts[0] === 'tags' && method === 'POST') return { name: 'tag-create' }
-  if (method === 'POST' && parts.length === 3 && parts[0] === 'tags' && parts[2] === 'rename') return { name: 'tag-rename', id: parts[1]! }
+  if (method === 'POST' && parts[0] === 'tags') {
+    if (parts.length === 2) return { name: 'tag-rename', id: parts[1]! }
+    if (parts.length === 3 && parts[2] === 'rename') return { name: 'tag-rename', id: parts[1]! }
+  }
   if (method === 'POST' && parts.length === 3 && parts[0] === 'tags' && parts[2] === 'delete') return { name: 'tag-delete', id: parts[1]! }
   if (parts.length === 3 && parts[0] === 'targets' && parts[2] === 'members' && method === 'POST') {
     return { name: 'member-add', targetId: parts[1]! }
+  }
+  if (method === 'PUT' && parts.length === 4 && parts[0] === 'targets' && parts[2] === 'members' && parts[3] === 'order') {
+    return { name: 'member-reorder', targetId: parts[1]! }
   }
   if (method === 'PATCH' && parts.length === 4 && parts[0] === 'targets' && parts[2] === 'members') {
     return { name: 'member-toggle', targetId: parts[1]!, ruleId: parts[3]! }
@@ -298,6 +308,8 @@ export class RulekitApi {
       result = await engine.toggleMember(route.targetId, route.ruleId, body.writeEnabled, optionalTargetRevision(body))
     } else if (route.name === 'member-remove') {
       result = await engine.removeMember(route.targetId, route.ruleId, optionalTargetRevision(body))
+    } else if (route.name === 'member-reorder') {
+      result = await engine.reorderMembers(route.targetId, body.ruleIds, optionalTargetRevision(body))
     } else {
       throw new HttpError('NOT_FOUND', '接口不存在。')
     }

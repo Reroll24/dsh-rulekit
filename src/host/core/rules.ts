@@ -130,6 +130,44 @@ export function nextVersion(
 }
 
 /**
+ * Reuse an existing version that already has the content being saved or
+ * restored: bump its sequence/time and action reason so it becomes the newest
+ * entry instead of storing a duplicate snapshot.
+ */
+export function promoteVersion(
+  versions: readonly RuleVersion[],
+  versionId: string,
+  meta: { createdAt: string; reason: RuleVersion['reason'] },
+): RuleVersion[] {
+  const ordered = [...versions].sort((a, b) => a.seq - b.seq)
+  const nextSeq = ordered.reduce((max, item) => Math.max(max, item.seq), 0) + 1
+  return ordered.map((item) => {
+    if (item.id !== versionId) return item
+    const { restoredFromVersionId: _previousSource, ...base } = item
+    return {
+      ...base,
+      seq: nextSeq,
+      createdAt: meta.createdAt,
+      reason: meta.reason,
+    }
+  })
+}
+
+/**
+ * Collapse historical duplicates left by older builds: identical editable
+ * content keeps only its newest sequence entry.
+ */
+export function compactVersions(versions: readonly RuleVersion[]): RuleVersion[] {
+  const ordered = [...versions].sort((a, b) => a.seq - b.seq)
+  const latest = new Map<string, RuleVersion>()
+  for (const version of ordered) {
+    latest.set(JSON.stringify([version.title, version.body, version.categoryId, version.tagIds]), version)
+  }
+  const keep = new Set([...latest.values()].map((version) => version.id))
+  return ordered.filter((version) => keep.has(version.id))
+}
+
+/**
  * Keep the newest `minKeep` forever, keep everything inside the hot window,
  * then retain older versions only while the rule's total stays within `keep`.
  */
