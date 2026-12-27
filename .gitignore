@@ -1,0 +1,16 @@
+# dependencies
+node_modules/
+
+# build / coverage output
+coverage/
+*.log
+
+# environment & local overrides
+.env
+.env.*
+!.env.example
+*.local
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
