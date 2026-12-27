@@ -20,6 +20,7 @@ import {
   Modal,
   Switch,
   TagList,
+  categoryTone,
   cx,
   formatTime,
   statusText,
@@ -556,6 +557,8 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
   const editorOpen = creating || selectedView !== undefined
   const activeDetail = selectedView && detail?.rule.id === selectedView.id ? detail : null
   const activeDetailError = selectedView && detailError?.id === selectedView.id ? detailError.message : ''
+  const draftCategory = draft.categoryId ? categories.get(draft.categoryId) : undefined
+  const draftTone = draftCategory ? categoryTone(draftCategory) : undefined
   const onEditorKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault()
@@ -587,7 +590,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
           <button type="button" className={cx('dsh-rk-tax-filter', categoryFilter === 'all' && 'is-active')} onClick={() => setCategoryFilter('all')}>{t('app.all')}</button>
           <button type="button" className={cx('dsh-rk-tax-filter', categoryFilter === 'none' && 'is-active')} onClick={() => setCategoryFilter('none')}>{t('lib.uncategorized')}</button>
           {state.categories.map((category) => (
-            <button key={category.id} type="button" className={cx('dsh-rk-tax-filter', categoryFilter === category.id && 'is-active')} onClick={() => setCategoryFilter(category.id)}>{category.name}</button>
+            <button key={category.id} type="button" className={cx('dsh-rk-tax-filter', categoryFilter === category.id && 'is-active')} data-tone={categoryTone(category)} onClick={() => setCategoryFilter(category.id)}><i className="dsh-rk-tax-dot" aria-hidden="true" />{category.name}</button>
           ))}
         </div>
         <div className="dsh-rk-filter-block">
@@ -653,7 +656,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
         </div>
       </section>
 
-      <section className="dsh-rk-card dsh-rk-lib-editor" aria-label={creating ? t('lib.editor.createTitle') : t('lib.editor.editTitle')} onKeyDown={onEditorKeyDown}>
+      <section className="dsh-rk-card dsh-rk-lib-editor" data-cat-tone={draftTone} aria-label={creating ? t('lib.editor.createTitle') : t('lib.editor.editTitle')} onKeyDown={onEditorKeyDown}>
         {!editorOpen ? (
           <EmptyState title={t('lib.editor.selectHint')} />
         ) : (
