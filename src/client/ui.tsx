@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { CategoryRecord, RuleStatus, RuleView, TagRecord } from '../shared/types.ts'
 import type { TranslationKey } from './i18n.ts'
@@ -7,6 +7,61 @@ type Translate = (key: TranslationKey, params?: Record<string, string | number>)
 
 export function Portal({ children }: { children: ReactNode }): ReactNode {
   return createPortal(<div className="dsh-rk-portal">{children}</div>, document.body)
+}
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+
+/**
+ * Basic dialog focus contract: move focus inside on open, keep Tab inside,
+ * and restore the trigger on close. Use on portalled modal/popover content.
+ */
+export function useDialogFocus<T extends HTMLElement>(external?: RefObject<T>): RefObject<T> {
+  const internal = useRef<T>(null)
+  const ref = external ?? internal
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const focusable = (): HTMLElement[] => [...node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)]
+    if (!previous || !node.contains(document.activeElement)) {
+      const preferred = node.querySelector<HTMLElement>('[data-autofocus], [autofocus]') ?? focusable()[0] ?? node
+      preferred.focus({ preventScroll: true })
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return
+      const items = focusable()
+      if (items.length === 0) {
+        event.preventDefault()
+        node.focus({ preventScroll: true })
+        return
+      }
+      const first = items[0]!
+      const last = items[items.length - 1]!
+      const active = document.activeElement
+      if (event.shiftKey) {
+        if (active === first || !node.contains(active)) {
+          event.preventDefault()
+          last.focus({ preventScroll: true })
+        }
+      } else if (active === last || !node.contains(active)) {
+        event.preventDefault()
+        first.focus({ preventScroll: true })
+      }
+    }
+    node.addEventListener('keydown', onKeyDown)
+    return () => {
+      node.removeEventListener('keydown', onKeyDown)
+      if (previous?.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [ref])
+  return ref
 }
 
 export function RulekitIcon({ size = 20, active = false }: { size?: number; active?: boolean }): ReactNode {
@@ -122,16 +177,19 @@ export function Modal({
   children,
   footer,
   width = 480,
+  closeLabel,
 }: {
   title: string
   onClose: () => void
   children: ReactNode
   footer?: ReactNode
   width?: number
+  closeLabel: string
 }): ReactNode {
+  const ref = useDialogFocus<HTMLElement>()
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
@@ -139,10 +197,10 @@ export function Modal({
   return (
     <Portal>
       <div className="dsh-rk-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-        <section className="dsh-rk-modal" role="dialog" aria-modal="true" aria-label={title} style={{ width: `min(${width}px, calc(100vw - 32px))` }}>
+        <section ref={ref} tabIndex={-1} className="dsh-rk-modal" role="dialog" aria-modal="true" aria-label={title} style={{ width: `min(${width}px, calc(100vw - 32px))` }}>
           <header className="dsh-rk-modal-head">
             <h2>{title}</h2>
-            <button type="button" className="dsh-rk-icon-btn" aria-label={title} onClick={onClose}><Icon name="close" /></button>
+            <button type="button" className="dsh-rk-icon-btn" aria-label={closeLabel} onClick={onClose}><Icon name="close" /></button>
           </header>
           <div className="dsh-rk-modal-body">{children}</div>
           {footer ? <footer className="dsh-rk-modal-foot">{footer}</footer> : null}
