@@ -1,0 +1,260 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { RulekitEngine } from '../lib/host/core/engine.js'
+import { MemoryRulekitStore } from '../lib/host/store/memory.js'
+import { MemoryWritebackPort } from '../lib/host/writeback/memory-port.js'
+import { DomainError } from '../lib/shared/errors.js'
+
+const GLOBAL_PATH = 'C:/fake/dsh/AGENTS.md'
+const WS1_PATH = 'C:/fake/ws1/AGENTS.md'
+const WS2_PATH = 'C:/fake/ws2/AGENTS.md'
+
+function view(id, path, kind = 'workspace_file', extra = {}) {
+  return {
+    id, kind, path, workspacePath: kind === 'global' ? null : path.replace(/\/AGENTS\.md$/, ''),
+    workspaceId: kind === 'global' ? null : id, workspaceLabel: id,
+    relativePath: 'AGENTS.md', available: true, members: [], revision: 0, updatedAt: '', ...extra,
+  }
+}
+
+function setup(options = {}) {
+  let clock = Date.UTC(2026, 0, 1, 8, 0, 0)
+  let sequence = 0
+  const store = new MemoryRulekitStore()
+  const port = new MemoryWritebackPort()
+  const engine = new RulekitEngine(store, port, {
+    now: () => clock,
+    newId: () => `id-${++sequence}`,
+    ...options,
+  })
+  return { store, port, engine, advance: (ms) => { clock += ms } }
+}
+
+const globalView = () => view('global', GLOBAL_PATH, 'global')
+const ws1 = () => view('ws1', WS1_PATH)
+const ws2 = () => view('ws2', WS2_PATH)
+
+async function onlyRule(store) {
+  const rules = store.listRules()
+  assert.equal(rules.length, 1)
+  return rules[0]
+}
+
+test('creates a shared rule, writes only its manifest, and keeps outside text', async () => {
+  const { store, port, engine } = setup()
+  port.put(GLOBAL_PATH, '# Hand-written header\n\nKeep this.\n')
+  await engine.createRule({ title: 'Alpha', body: 'Alpha body', categoryId: null, tagIds: [] })
+  const rule = await onlyRule(store)
+  assert.equal(rule.versions.length, 1)
+  assert.equal(port.textOf(GLOBAL_PATH), '# Hand-written header\n\nKeep this.\n')
+
+  await engine.addMember(globalView(), rule.id)
+  const text = port.textOf(GLOBAL_PATH)
+  assert.ok(text.startsWith('# Hand-written header\n\nKeep this.\n\n'))
+  assert.match(text, /<!-- dsh-rulekit:begin -->/)
+  assert.match(text, /### Alpha\n\nAlpha body/)
+  assert.ok(text.endsWith('Keep this.\n') === false)
+  assert.equal(port.backups.length, 1)
+  assert.equal(port.backups[0].text, '# Hand-written header\n\nKeep this.\n')
+
+  const saved = await engine.saveRule(rule.id, { title: 'Alpha', body: 'Alpha body', categoryId: null, tagIds: [] }, rule.revision)
+  assert.equal(saved.write.status, 'unchanged')
+  assert.equal((await onlyRule(store)).versions.length, 1)
+})
+
+test('explicit saves create versions; no-op saves do not; restore appends a new version', async () => {
+  const { store, port, engine, advance } = setup()
+  await engine.createRule({ title: 'V1', body: 'Body one', categoryId: null, tagIds: [] })
+  const original = await onlyRule(store)
+  await engine.addMember(globalView(), original.id)
+  advance(1000)
+  await engine.saveRule(original.id, { title: 'V2', body: 'Body two', categoryId: null, tagIds: [] }, original.revision)
+  let current = await onlyRule(store)
+  assert.equal(current.revision, 2)
+  assert.equal(current.versions.length, 2)
+  advanced: {
+    advance(1000)
+    await engine.saveRule(current.id, { title: 'V3', body: 'Body three', categoryId: null, tagIds: [] }, current.revision)
+  }
+  current = await onlyRule(store)
+  assert.equal(current.versions.length, 3)
+  assert.match(port.textOf(GLOBAL_PATH), /Body three/)
+  const noOp = await engine.saveRule(current.id, { title: 'V3', body: 'Body three', categoryId: null, tagIds: [] }, current.revision)
+  assert.equal(noOp.write.status, 'unchanged')
+  assert.equal((await onlyRule(store)).versions.length, 3)
+
+  await engine.restoreVersion(current.id, current.versions[0].id)
+  current = await onlyRule(store)
+  assert.equal(current.title, 'V1')
+  assert.equal(current.body, 'Body one')
+  assert.equal(current.versions.length, 4)
+  assert.equal(current.versions.at(-1).reason, 'restore')
+  assert.equal(current.versions.at(-1).restoredFromVersionId, original.versions[0].id)
+  assert.match(port.textOf(GLOBAL_PATH), /Body one/)
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Body three/)
+})
+
+test('toggle pauses membership, remove returns it, and removal can undo back to paused', async () => {
+  const { store, port, engine } = setup()
+  await engine.createRule({ title: 'Alpha', body: 'Alpha body', categoryId: null, tagIds: [] })
+  const rule = await onlyRule(store)
+  await engine.addMember(globalView(), rule.id)
+  assert.match(port.textOf(GLOBAL_PATH), /Alpha body/)
+
+  await engine.toggleMember('global', rule.id, false)
+  assert.equal(store.getTarget('global').members[0].writeEnabled, false)
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Alpha body/)
+  assert.match(port.textOf(GLOBAL_PATH), /dsh-rulekit:begin/)
+
+  await engine.toggleMember('global', rule.id, true)
+  assert.match(port.textOf(GLOBAL_PATH), /Alpha body/)
+  await engine.removeMember('global', rule.id)
+  assert.deepEqual(store.getTarget('global').members, [])
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Alpha body/)
+
+  await engine.toggleMember('global', rule.id, false).catch((error) => assert.equal(error.code, 'NOT_FOUND'))
+  await engine.addMember(globalView(), rule.id, undefined, false)
+  assert.equal(store.getTarget('global').members[0].writeEnabled, false)
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Alpha body/)
+})
+
+test('archive, disable, delete and restore preserve membership and write eligibility', async () => {
+  const { store, port, engine } = setup()
+  await engine.createRule({ title: 'Life', body: 'Lifecycle body', categoryId: null, tagIds: [] })
+  let rule = await onlyRule(store)
+  await engine.addMember(globalView(), rule.id)
+  assert.match(port.textOf(GLOBAL_PATH), /Lifecycle body/)
+
+  await engine.setRuleStatus(rule.id, 'archived', rule.revision)
+  rule = await onlyRule(store)
+  assert.equal(store.getTarget('global').members.length, 1)
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Lifecycle body/)
+  assert.equal(rule.versions.length, 1)
+  await assert.rejects(() => engine.addMember(ws1(), rule.id), (error) => error.code === 'CONFLICT')
+
+  await engine.setRuleStatus(rule.id, 'active', rule.revision)
+  assert.match(port.textOf(GLOBAL_PATH), /Lifecycle body/)
+  rule = await onlyRule(store)
+  await engine.setRuleStatus(rule.id, 'disabled', rule.revision)
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Lifecycle body/)
+  rule = await onlyRule(store)
+  await engine.setRuleStatus(rule.id, 'active', rule.revision)
+  rule = await onlyRule(store)
+  await engine.deleteRule(rule.id, rule.revision)
+  rule = await onlyRule(store)
+  assert.equal(rule.status, 'deleted')
+  assert.equal(rule.statusBeforeDelete, 'active')
+  assert.equal(rule.versions.length, 1)
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Lifecycle body/)
+  assert.equal(store.getTarget('global').members.length, 1)
+
+  await engine.restoreDeletedRule(rule.id)
+  rule = await onlyRule(store)
+  assert.equal(rule.status, 'active')
+  assert.equal(rule.statusBeforeDelete, null)
+  assert.equal(rule.versions.length, 2)
+  assert.equal(rule.versions.at(-1).reason, 'restore')
+  assert.match(port.textOf(GLOBAL_PATH), /Lifecycle body/)
+})
+
+test('workspace files never duplicate inherited globals and resume a shadowed local member', async () => {
+  const { store, port, engine } = setup()
+  port.put(WS1_PATH, 'Workspace content\n')
+  await engine.createRule({ title: 'Shared', body: 'Shared body', categoryId: null, tagIds: [] })
+  const rule = await onlyRule(store)
+  await engine.addMember(ws1(), rule.id)
+  assert.match(port.textOf(WS1_PATH), /Shared body/)
+  assert.equal(port.files.has(GLOBAL_PATH.toLowerCase()), false)
+
+  await engine.addMember(globalView(), rule.id)
+  assert.match(port.textOf(GLOBAL_PATH), /Shared body/)
+  assert.doesNotMatch(port.textOf(WS1_PATH), /Shared body/)
+  assert.deepEqual(store.getTarget('ws1').members.map((item) => item.ruleId), [rule.id])
+  await assert.rejects(() => engine.addMember(ws2(), rule.id), (error) => error.code === 'CONFLICT')
+
+  await engine.removeMember('global', rule.id)
+  assert.match(port.textOf(WS1_PATH), /Shared body/)
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Shared body/)
+})
+
+test('failed multi-target save rolls back the stored rule and already-written files', async () => {
+  const { store, port, engine } = setup()
+  port.put(WS1_PATH, 'One\n')
+  port.put(WS2_PATH, 'Two\n')
+  await engine.createRule({ title: 'Atomic', body: 'Before', categoryId: null, tagIds: [] })
+  const rule = await onlyRule(store)
+  await engine.addMember(ws1(), rule.id)
+  await engine.addMember(ws2(), rule.id)
+  assert.match(port.textOf(WS1_PATH), /Before/)
+  assert.match(port.textOf(WS2_PATH), /Before/)
+
+  port.failWriteCalls.add(port.writeCalls + 2)
+  await assert.rejects(
+    () => engine.saveRule(rule.id, { title: 'Atomic', body: 'After', categoryId: null, tagIds: [] }, rule.revision),
+    (error) => error instanceof DomainError && error.code === 'WRITE_FAILED',
+  )
+  const current = store.getRule(rule.id)
+  assert.equal(current.body, 'Before')
+  assert.equal(current.revision, rule.revision)
+  assert.equal(current.versions.length, 1)
+  assert.doesNotMatch(port.textOf(WS1_PATH), /After/)
+  assert.doesNotMatch(port.textOf(WS2_PATH), /After/)
+  assert.match(port.textOf(WS1_PATH), /Before/)
+  assert.match(port.textOf(WS2_PATH), /Before/)
+  assert.equal(engine.buildState([]).lastWrite?.status, 'failed')
+})
+
+test('preflight refuses malformed markers or unavailable targets without changing stored membership', async () => {
+  const { store, port, engine } = setup()
+  await engine.createRule({ title: 'Guard', body: 'Guard body', categoryId: null, tagIds: [] })
+  const rule = await onlyRule(store)
+  port.put(WS1_PATH, '<!-- dsh-rulekit:begin -->\nbroken')
+  await assert.rejects(() => engine.addMember(ws1(), rule.id), (error) => error.code === 'MARKER_INVALID')
+  assert.equal(store.getTarget('ws1'), undefined)
+  assert.equal(port.textOf(WS1_PATH), '<!-- dsh-rulekit:begin -->\nbroken')
+
+  await assert.rejects(
+    () => engine.addMember(view('missing', 'C:/fake/missing/AGENTS.md', 'workspace_file', { available: false, unavailableReason: '缺失' }), rule.id),
+    (error) => error.code === 'TARGET_UNAVAILABLE',
+  )
+  port.unavailable.add('ws2')
+  await assert.rejects(() => engine.addMember(ws2(), rule.id), (error) => error.code === 'TARGET_UNAVAILABLE')
+  assert.equal(store.getTarget('ws2'), undefined)
+})
+
+test('reconcile repairs drift using rule data as authority', async () => {
+  const { store, port, engine } = setup()
+  port.put(WS1_PATH, 'Original\n')
+  await engine.createRule({ title: 'Repair', body: 'Repair body', categoryId: null, tagIds: [] })
+  const rule = await onlyRule(store)
+  await engine.addMember(ws1(), rule.id)
+  assert.match(port.textOf(WS1_PATH), /Repair body/)
+
+  port.put(WS1_PATH, 'Original\n')
+  const result = await engine.reconcile([{ ...ws1(), members: store.getTarget('ws1').members }])
+  assert.deepEqual(result.repaired, ['ws1'])
+  assert.match(port.textOf(WS1_PATH), /Repair body/)
+  assert.equal(engine.buildState([]).lastWrite?.status, 'written')
+})
+
+test('taxonomy lifecycle updates current rules without deleting them and keeps history snapshots', async () => {
+  const { store, engine } = setup()
+  await engine.createCategory(' Work ')
+  await engine.createTag('Focus')
+  const category = store.listCategories()[0]
+  const tag = store.listTags()[0]
+  await engine.createRule({ title: 'Classified', body: 'Body', categoryId: category.id, tagIds: [tag.id] })
+  let rule = await onlyRule(store)
+  assert.equal(rule.categoryId, category.id)
+  assert.deepEqual(rule.tagIds, [tag.id])
+
+  await engine.deleteTag(tag.id)
+  rule = await onlyRule(store)
+  assert.deepEqual(rule.tagIds, [])
+  assert.deepEqual(rule.versions[0].tagIds, [tag.id])
+  await engine.deleteCategory(category.id)
+  rule = await onlyRule(store)
+  assert.equal(rule.categoryId, null)
+  assert.equal(rule.versions.length, 1)
+  assert.equal(store.listRules().length, 1)
+})

@@ -1,0 +1,47 @@
+import type { ReactNode } from 'react'
+import { PLUGIN_ID } from '../shared/constants.ts'
+import { App, type LocaleContext } from './App.tsx'
+import { translate } from './i18n.ts'
+import { RulekitIcon } from './ui.tsx'
+
+export const inject = ['slots']
+
+interface SlotContext extends LocaleContext {
+  slots: {
+    inject(key: string, callback: () => unknown): () => void
+    register(options: Record<string, unknown>, component: (props: Record<string, unknown>) => ReactNode): () => void
+  }
+}
+
+function MainPage(props: { clientContext?: SlotContext } & Record<string, unknown>): ReactNode {
+  const ctx = props.clientContext
+  if (!ctx) return <div />
+  return <App ctx={ctx} />
+}
+
+function EntryIcon(props: { size?: number; active?: boolean }): ReactNode {
+  return <RulekitIcon size={props.size ?? 20} active={props.active === true} />
+}
+
+export function apply(ctx: SlotContext): void {
+  ctx.slots.inject('main', () => ctx.slots.register(
+    {
+      name: 'main',
+      key: PLUGIN_ID,
+      label: () => translate(ctx, 'app.title'),
+      inject: () => ({ clientContext: ctx }),
+    },
+    MainPage,
+  ))
+  ctx.slots.inject('sidebar.panellist', () => ctx.slots.register(
+    {
+      name: 'sidebar.panellist',
+      id: PLUGIN_ID,
+      order: 7,
+      label: () => translate(ctx, 'app.title'),
+    },
+    EntryIcon,
+  ))
+}
+
+export const name = PLUGIN_ID

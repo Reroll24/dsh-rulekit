@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-rulekit
+      name: '@reroll24/dsh-rulekit'
