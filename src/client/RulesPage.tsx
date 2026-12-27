@@ -10,6 +10,7 @@ import {
   Portal,
   Switch,
   TagList,
+  categoryTone,
   useDialogFocus,
   cx,
   formatTime,
@@ -514,7 +515,7 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
           <div className="dsh-rk-cat-filters" role="group" aria-label={t('rules.allCategories')}>
             <button type="button" className={cx('dsh-rk-filter-chip', categoryFilter === 'all' && 'is-active')} onClick={() => setCategoryFilter('all')}>{t('rules.allCategories')}</button>
             {state.categories.map((category) => (
-              <button key={category.id} type="button" className={cx('dsh-rk-filter-chip', categoryFilter === category.id && 'is-active')} onClick={() => setCategoryFilter(category.id)}>{category.name}</button>
+              <button key={category.id} type="button" className={cx('dsh-rk-filter-chip', categoryFilter === category.id && 'is-active')} data-tone={categoryTone(category)} onClick={() => setCategoryFilter(category.id)}>{category.name}</button>
             ))}
           </div>
           <div className="dsh-rk-candidate-scroll">

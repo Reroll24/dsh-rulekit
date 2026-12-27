@@ -139,8 +139,12 @@ export function Switch({
 
 export function CategoryPill({ category }: { category: CategoryRecord | undefined }): ReactNode {
   if (!category) return null
-  const tone = Math.abs(category.order) % 5
+  const tone = categoryTone(category)
   return <span className={`dsh-rk-pill dsh-rk-cat-tone-${tone}`}>{category.name}</span>
+}
+
+export function categoryTone(category: CategoryRecord): number {
+  return Math.abs(category.order) % 5
 }
 
 export function TagList({ tags, max }: { tags: TagRecord[]; max?: number }): ReactNode {
