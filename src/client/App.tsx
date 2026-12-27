@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiFailure, ApiSuccess, AppState, RuleView, TargetView } from '../shared/types.ts'
 import { api } from './api.ts'
 import { useTranslator, type TranslationKey } from './i18n.ts'
-import { optimisticAdd, optimisticRemove, optimisticRestoreMember, optimisticToggle } from '../shared/optimistic.ts'
+import { optimisticAdd, optimisticRemove, optimisticRestoreMember, optimisticReorder, optimisticToggle } from '../shared/optimistic.ts'
 import { LibraryPage } from './LibraryPage.tsx'
 import { RulesPage } from './RulesPage.tsx'
 import { Icon, Portal, RulekitIcon } from './ui.tsx'
@@ -228,6 +228,26 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
             restore: true,
             ...(restorePosition === undefined ? {} : { position: restorePosition }),
           },
+          message: t('toast.undone'),
+        },
+      })
+    },
+    reorder(target: TargetView, ruleIds: string[]): void {
+      const previousOrder = target.members.map((item) => item.ruleId)
+      const path = `/targets/${encodeURIComponent(target.id)}/members/order`
+      void runOptimistic({
+        targetId: target.id,
+        optimistic: (current, now) => optimisticReorder(current, target.id, ruleIds, now),
+        method: 'PUT',
+        path,
+        body: { ruleIds },
+        fallbackMessage: t('rules.toast.reordered'),
+        undo: {
+          targetId: target.id,
+          optimistic: (current, now) => optimisticReorder(current, target.id, previousOrder, now),
+          method: 'PUT',
+          path,
+          body: { ruleIds: previousOrder },
           message: t('toast.undone'),
         },
       })

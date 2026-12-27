@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent,
 import type { AppState, RuleView, TagRecord, TargetView } from '../shared/types.ts'
 import { api } from './api.ts'
 import type { TranslationKey } from './i18n.ts'
+import { SelectMenu } from './Select.tsx'
+import { MarkdownPane, MarkdownView } from './markdown.tsx'
 import {
   CategoryPill,
   EmptyState,
@@ -24,6 +26,7 @@ export interface RulesActions {
   add(target: TargetView, rule: RuleView): void
   toggle(target: TargetView, rule: RuleView, next: boolean): void
   remove(target: TargetView, rule: RuleView, previousWriteEnabled: boolean): void
+  reorder(target: TargetView, ruleIds: string[]): void
 }
 
 interface Props {
@@ -133,8 +136,7 @@ function DetailPopover({
           <span className="dsh-rk-muted">{t('rules.detail.versions', { count: rule.versionCount })}</span>
         </div>
         <div className="dsh-rk-popover-section">
-          <h3>{t('rules.detail.body')}</h3>
-          <div className="dsh-rk-popover-body">{rule.body || t('rules.detail.noBody')}</div>
+          <MarkdownPane source={rule.body} t={t} className="is-popover" />
         </div>
         <div className="dsh-rk-popover-section">
           <h3>{t('rules.detail.usage')}</h3>
@@ -155,6 +157,7 @@ function DetailPopover({
 
 function PreviewDialog({ target, t, onClose }: { target: TargetView; t: Translate; onClose: () => void }): ReactNode {
   const [tab, setTab] = useState<'proposed' | 'current'>('proposed')
+  const [rendered, setRendered] = useState(false)
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof api.previewTarget>> | null>(null)
   useEffect(() => {
     let alive = true
@@ -181,11 +184,19 @@ function PreviewDialog({ target, t, onClose }: { target: TargetView; t: Translat
             {!data.available ? t('rules.preview.unavailable') : data.inSync ? t('rules.preview.inSync') : t('rules.preview.outOfSync')}
           </div>
         ) : null}
-        <div className="dsh-rk-preview-tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'proposed'} className={tab === 'proposed' ? 'is-active' : ''} onClick={() => setTab('proposed')}>{t('rules.preview.proposed')}</button>
-          <button type="button" role="tab" aria-selected={tab === 'current'} className={tab === 'current' ? 'is-active' : ''} onClick={() => setTab('current')}>{t('rules.preview.current')}</button>
+        <div className="dsh-rk-preview-bar">
+          <div className="dsh-rk-preview-tabs" role="tablist">
+            <button type="button" role="tab" aria-selected={tab === 'proposed'} className={tab === 'proposed' ? 'is-active' : ''} onClick={() => setTab('proposed')}>{t('rules.preview.proposed')}</button>
+            <button type="button" role="tab" aria-selected={tab === 'current'} className={tab === 'current' ? 'is-active' : ''} onClick={() => setTab('current')}>{t('rules.preview.current')}</button>
+          </div>
+          <button type="button" className="dsh-rk-md-toggle" onClick={() => setRendered((current) => !current)}>
+            <Icon name={rendered ? 'file' : 'eye'} size={12} />
+            {rendered ? t('markdown.toggleToRaw') : t('markdown.toggleToRendered')}
+          </button>
         </div>
-        <pre className="dsh-rk-preview-code">{text === null || text === '' ? '—' : text}</pre>
+        {rendered && text !== null && text !== ''
+          ? <div className="dsh-rk-preview-rendered"><MarkdownView source={text} /></div>
+          : <pre className="dsh-rk-preview-code">{text === null || text === '' ? '—' : text}</pre>}
         <p className="dsh-rk-preview-note">{t('rules.preview.excerptNote')}</p>
       </>
     )
@@ -203,8 +214,9 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
   const [search, setSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [tagFilter, setTagFilter] = useState('all')
-  const [dragOver, setDragOver] = useState(false)
-  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState<'stage' | 'candidates' | null>(null)
+  const [dragging, setDragging] = useState<{ ruleId: string; source: 'candidate' | 'local' } | null>(null)
+  const [dropHint, setDropHint] = useState<{ ruleId: string; position: 'before' | 'after' } | null>(null)
   const [popover, setPopover] = useState<PopoverState | null>(null)
   const [previewTarget, setPreviewTarget] = useState<TargetView | null>(null)
 
@@ -313,12 +325,26 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
     setPopover({ ruleId, x: event.clientX || rectTarget.getBoundingClientRect().right, y: event.clientY || rectTarget.getBoundingClientRect().top })
   }
 
-  const handleDrop = (event: ReactDragEvent) => {
+  const clearDrag = () => {
+    setDragging(null)
+    setDragOver(null)
+    setDropHint(null)
+  }
+
+  const handleStageDrop = (event: ReactDragEvent) => {
     event.preventDefault()
-    setDragOver(false)
-    const ruleId = event.dataTransfer.getData('text/dsh-rule-id') || draggingId
-    setDraggingId(null)
+    event.stopPropagation()
+    const info = dragging ?? { ruleId: event.dataTransfer.getData('text/dsh-rule-id'), source: 'candidate' as const }
+    clearDrag()
+    const ruleId = info.ruleId
     if (!ruleId || busy || !target.available) return
+    if (info.source === 'local') {
+      const visibleIds = localMembers.map((member) => member.ruleId)
+      if (!visibleIds.includes(ruleId)) return
+      const nextOrder = [...visibleIds.filter((id) => id !== ruleId), ruleId]
+      if (nextOrder.join('|') !== visibleIds.join('|')) actions.reorder(target, nextOrder)
+      return
+    }
     const rule = rules.get(ruleId)
     if (!rule || rule.status !== 'active') return
     const inherited = inheritedSet.has(ruleId)
@@ -327,47 +353,71 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
     actions.add(target, rule)
   }
 
+  const handleLocalDragOver = (ruleId: string, event: ReactDragEvent<HTMLElement>) => {
+    if (dragging?.source !== 'local' || dragging.ruleId === ruleId || busy || !target.available) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'move'
+    const rect = event.currentTarget.getBoundingClientRect()
+    const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    setDragOver('stage')
+    setDropHint((current) => current?.ruleId === ruleId && current.position === position ? current : { ruleId, position })
+  }
+
+  const handleLocalDrop = (targetRuleId: string, event: ReactDragEvent<HTMLElement>) => {
+    if (dragging?.source !== 'local') return
+    event.preventDefault()
+    event.stopPropagation()
+    const draggedId = dragging.ruleId
+    const rect = event.currentTarget.getBoundingClientRect()
+    const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    clearDrag()
+    if (draggedId === targetRuleId || busy || !target.available) return
+    const visibleIds = localMembers.map((member) => member.ruleId)
+    if (!visibleIds.includes(draggedId) || !visibleIds.includes(targetRuleId)) return
+    const nextOrder = visibleIds.filter((id) => id !== draggedId)
+    const at = nextOrder.indexOf(targetRuleId)
+    nextOrder.splice(position === 'after' ? at + 1 : at, 0, draggedId)
+    if (nextOrder.join('|') !== visibleIds.join('|')) actions.reorder(target, nextOrder)
+  }
+
   return (
     <div className="dsh-rk-workarea">
       <section className="dsh-rk-toolbar" aria-label={t('rules.targetLabel')}>
         <span className="dsh-rk-toolbar-label">{t('rules.targetLabel')}</span>
         <div className="dsh-rk-toolbar-flow">
-          <label className="dsh-rk-select-wrap is-workspace">
-            <span className="dsh-rk-select-icon"><Icon name="folder" /></span>
-            <span className="dsh-rk-select-caption">{t('rules.workspace')}</span>
-            <select
-              aria-label={t('rules.workspace')}
-              value={scope}
-              disabled={busy}
-              onChange={(event) => {
-                const next = event.target.value
-                setScope(next)
-                setPopover(null)
-                setPreviewTarget(null)
-              }}
-            >
-              <option value="global">{t('rules.scopeGlobal')}</option>
-              {workspaceGroups.map((group) => <option key={group.key} value={group.key}>{group.label}</option>)}
-            </select>
-            <Icon name="chevron" size={13} className="dsh-rk-select-caret" />
-          </label>
+          <SelectMenu
+            className="is-workspace dsh-rk-toolbar-select"
+            ariaLabel={t('rules.workspace')}
+            value={scope}
+            disabled={busy}
+            icon={<Icon name="folder" />}
+            caption={t('rules.workspace')}
+            options={[
+              { value: 'global', label: t('rules.scopeGlobal') },
+              ...workspaceGroups.map((group) => ({ value: group.key, label: group.label })),
+            ]}
+            onChange={(next) => {
+              setScope(next)
+              setPopover(null)
+              setPreviewTarget(null)
+            }}
+          />
           <span className="dsh-rk-flow-arrow" aria-hidden="true"><Icon name="arrow" /></span>
-          <label className="dsh-rk-select-wrap is-file">
-            <span className="dsh-rk-select-icon is-file"><Icon name="file" /></span>
-            <span className="dsh-rk-select-caption">{t('rules.file')}</span>
-            <select
-              aria-label={t('rules.file')}
-              value={target.id}
-              disabled={busy || scopeTargets.length <= 1}
-              onChange={(event) => {
-                setSelectedByScope((current) => ({ ...current, [scope]: event.target.value }))
-                setPopover(null)
-              }}
-            >
-              {scopeTargets.map((item) => <option key={item.id} value={item.id}>{item.relativePath}</option>)}
-            </select>
-            <Icon name="chevron" size={13} className="dsh-rk-select-caret" />
-          </label>
+          <SelectMenu
+            className="is-file dsh-rk-toolbar-select"
+            ariaLabel={t('rules.file')}
+            value={target.id}
+            disabled={busy || scopeTargets.length <= 1}
+            disabledHint={scopeTargets.length <= 1 && !busy ? t('rules.noOtherOptions') : undefined}
+            icon={<Icon name="file" />}
+            caption={t('rules.file')}
+            options={scopeTargets.map((item) => ({ value: item.id, label: item.relativePath }))}
+            onChange={(next) => {
+              setSelectedByScope((current) => ({ ...current, [scope]: next }))
+              setPopover(null)
+            }}
+          />
           <span className="dsh-rk-filecount">{t('rules.fileCount', { count: scopeTargets.length })}</span>
         </div>
         <div className="dsh-rk-toolbar-tail">
@@ -386,17 +436,20 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
 
       <div className="dsh-rk-two-col">
         <section
-          className={cx('dsh-rk-card dsh-rk-stage', dragOver && 'is-dragover')}
+          className={cx('dsh-rk-card dsh-rk-stage', dragOver === 'stage' && 'is-dragover')}
           onDragOver={(event) => {
-            if (busy) return
+            if (busy || !target.available) return
             event.preventDefault()
             event.dataTransfer.dropEffect = 'move'
-            setDragOver(true)
+            if (dragOver !== 'stage') setDragOver('stage')
           }}
           onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOver(false)
+            if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+              setDragOver((current) => current === 'stage' ? null : current)
+              setDropHint(null)
+            }
           }}
-          onDrop={handleDrop}
+          onDrop={handleStageDrop}
         >
           <header className="dsh-rk-card-head">
             <div>
@@ -446,11 +499,32 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
                 return (
                   <article
                     key={rule.id}
-                    className={cx('dsh-rk-rulecard is-local', paused && 'is-paused')}
+                    className={cx(
+                      'dsh-rk-rulecard is-local',
+                      paused && 'is-paused',
+                      dragging?.source === 'local' && dragging.ruleId === rule.id && 'is-dragging',
+                      dropHint?.ruleId === rule.id && `is-drop-${dropHint.position}`,
+                    )}
+                    draggable={!busy && target.available}
                     tabIndex={0}
                     onClick={(event) => openDetail(rule.id, event)}
                     onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setPopover({ ruleId: rule.id, x: window.innerWidth / 2, y: window.innerHeight / 2 }) } }}
+                    onDragStart={(event) => {
+                      if (busy || !target.available || (event.target as HTMLElement).closest('button')) {
+                        event.preventDefault()
+                        return
+                      }
+                      event.dataTransfer.effectAllowed = 'move'
+                      event.dataTransfer.setData('text/dsh-rule-id', rule.id)
+                      setDragging({ ruleId: rule.id, source: 'local' })
+                      setPopover(null)
+                      setDropHint(null)
+                    }}
+                    onDragEnd={clearDrag}
+                    onDragOver={(event) => handleLocalDragOver(rule.id, event)}
+                    onDrop={(event) => handleLocalDrop(rule.id, event)}
                   >
+                    <span className="dsh-rk-grip" aria-hidden="true" title={t('rules.dragHandle')}><Icon name="grip" /></span>
                     <div className="dsh-rk-rulecard-main">
                       <div className="dsh-rk-rulecard-title"><h3>{rule.title}</h3></div>
                       <p className="dsh-rk-rulecard-summary">{rule.summary || t('rules.detail.noBody')}</p>
@@ -484,7 +558,32 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
           </div>
         </section>
 
-        <section className="dsh-rk-card dsh-rk-candidates">
+        <section
+          className={cx('dsh-rk-card dsh-rk-candidates', dragOver === 'candidates' && 'is-dragover')}
+          onDragOver={(event) => {
+            if (dragging?.source !== 'local' || busy || !target.available) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'move'
+            if (dragOver !== 'candidates') setDragOver('candidates')
+            if (dropHint !== null) setDropHint(null)
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+              setDragOver((current) => current === 'candidates' ? null : current)
+            }
+          }}
+          onDrop={(event) => {
+            if (dragging?.source !== 'local') return
+            event.preventDefault()
+            event.stopPropagation()
+            const { ruleId } = dragging
+            clearDrag()
+            if (busy || !target.available) return
+            const member = target.members.find((item) => item.ruleId === ruleId)
+            const rule = rules.get(ruleId)
+            if (member && rule) actions.remove(target, rule, member.writeEnabled)
+          }}
+        >
           <header className="dsh-rk-card-head">
             <div>
               <h2>{t('rules.right.title')}<span className="dsh-rk-count">{candidates.length}</span></h2>
@@ -504,13 +603,17 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
               />
               {search ? <button type="button" className="dsh-rk-search-clear" aria-label={t('app.close')} onClick={() => setSearch('')}><Icon name="close" size={11} /></button> : null}
             </label>
-            <label className="dsh-rk-select-wrap is-tag-filter">
-              <select aria-label={t('rules.allTags')} value={tagFilter} disabled={busy} onChange={(event) => setTagFilter(event.target.value)}>
-                <option value="all">{t('rules.allTags')}</option>
-                {state.tags.map((tag) => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
-              </select>
-              <Icon name="chevron" size={12} className="dsh-rk-select-caret" />
-            </label>
+            <SelectMenu
+              className="is-tag-filter"
+              ariaLabel={t('rules.allTags')}
+              value={tagFilter}
+              disabled={busy}
+              options={[
+                { value: 'all', label: t('rules.allTags') },
+                ...state.tags.map((tag) => ({ value: tag.id, label: `# ${tag.name}` })),
+              ]}
+              onChange={setTagFilter}
+            />
           </div>
           <div className="dsh-rk-cat-filters" role="group" aria-label={t('rules.allCategories')}>
             <button type="button" className={cx('dsh-rk-filter-chip', categoryFilter === 'all' && 'is-active')} onClick={() => setCategoryFilter('all')}>{t('rules.allCategories')}</button>
@@ -524,22 +627,22 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
             ) : candidates.map((rule) => (
               <article
                 key={rule.id}
-                className={cx('dsh-rk-rulecard is-candidate', draggingId === rule.id && 'is-dragging')}
+                className={cx('dsh-rk-rulecard is-candidate', dragging?.source === 'candidate' && dragging.ruleId === rule.id && 'is-dragging')}
                 draggable={!busy && target.available}
                 tabIndex={0}
                 onClick={(event) => openDetail(rule.id, event)}
                 onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setPopover({ ruleId: rule.id, x: window.innerWidth / 2, y: window.innerHeight / 2 }) } }}
                 onDragStart={(event) => {
-                  if (busy || !target.available) {
+                  if (busy || !target.available || (event.target as HTMLElement).closest('button')) {
                     event.preventDefault()
                     return
                   }
                   event.dataTransfer.effectAllowed = 'move'
                   event.dataTransfer.setData('text/dsh-rule-id', rule.id)
-                  setDraggingId(rule.id)
+                  setDragging({ ruleId: rule.id, source: 'candidate' })
                   setPopover(null)
                 }}
-                onDragEnd={() => { setDraggingId(null); setDragOver(false) }}
+                onDragEnd={clearDrag}
               >
                 <span className="dsh-rk-grip" aria-hidden="true"><Icon name="grip" /></span>
                 <div className="dsh-rk-rulecard-main">

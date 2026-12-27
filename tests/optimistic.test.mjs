@@ -4,6 +4,7 @@ import {
   optimisticAdd,
   optimisticRemove,
   optimisticRestoreMember,
+  optimisticReorder,
   optimisticToggle,
 } from '../lib/shared/optimistic.js'
 
@@ -70,4 +71,23 @@ test('out-of-range restore positions clamp to the member list', () => {
   const removed = optimisticRemove(state, 'ws1', 'a', 't1')
   assert.deepEqual(optimisticRestoreMember(removed, 'ws1', 'a', true, 't2', 99).targets[0].members.map((item) => item.ruleId), ['b', 'a'])
   assert.deepEqual(optimisticRestoreMember(removed, 'ws1', 'a', true, 't2', -3).targets[0].members.map((item) => item.ruleId), ['a', 'b'])
+})
+
+test('optimistic reorder reshuffles listed members over their existing slots', () => {
+  const state = baseState()
+  const reordered = optimisticReorder(state, 'ws1', ['b', 'a'], 't1')
+  assert.deepEqual(reordered.targets[0].members.map((item) => item.ruleId), ['b', 'a'])
+  assert.equal(reordered.targets[0].members[0].writeEnabled, false)
+  assert.equal(reordered.targets[0].members[1].writeEnabled, true)
+  assert.equal(reordered.targets[0].revision, 5)
+  assert.equal(state.targets[0].members[0].ruleId, 'a')
+
+  // Unlisted members keep their slots, and an identical order is a no-op.
+  const partial = optimisticReorder(state, 'ws1', ['b'], 't2')
+  assert.deepEqual(partial.targets[0].members.map((item) => item.ruleId), ['a', 'b'])
+  assert.equal(partial.targets[0].revision, 4)
+  const invalid = optimisticReorder(state, 'ws1', ['b', 'b'], 't3')
+  assert.equal(invalid.targets[0].revision, 4)
+  const missing = optimisticReorder(state, 'ws1', ['nope'], 't4')
+  assert.equal(missing.targets[0].revision, 4)
 })

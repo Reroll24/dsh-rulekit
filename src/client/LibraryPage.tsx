@@ -13,6 +13,8 @@ import type {
 } from '../shared/types.ts'
 import { api } from './api.ts'
 import type { TranslationKey } from './i18n.ts'
+import { SelectMenu } from './Select.tsx'
+import { MarkdownEditor, MarkdownPane } from './markdown.tsx'
 import {
   CategoryPill,
   EmptyState,
@@ -82,9 +84,12 @@ function ConfirmDialog({
   body,
   confirmLabel,
   cancelLabel,
+  secondaryLabel,
   danger = false,
+  secondaryDanger = false,
   busy,
   onConfirm,
+  onSecondary,
   onCancel,
 }: {
   t: Translate
@@ -92,9 +97,12 @@ function ConfirmDialog({
   body: string
   confirmLabel: string
   cancelLabel?: string
+  secondaryLabel?: string
   danger?: boolean
+  secondaryDanger?: boolean
   busy: boolean
   onConfirm: () => void
+  onSecondary?: () => void
   onCancel: () => void
 }): ReactNode {
   return (
@@ -106,6 +114,9 @@ function ConfirmDialog({
       footer={(
         <>
           <button type="button" className="dsh-rk-btn" disabled={busy} onClick={onCancel}>{cancelLabel ?? t('app.cancel')}</button>
+          {secondaryLabel && onSecondary ? (
+            <button type="button" className={cx('dsh-rk-btn', secondaryDanger ? 'is-danger-ghost' : '')} disabled={busy} onClick={onSecondary}>{secondaryLabel}</button>
+          ) : null}
           <button type="button" className={cx('dsh-rk-btn', danger ? 'is-danger' : 'is-primary')} disabled={busy} onClick={onConfirm}>{confirmLabel}</button>
         </>
       )}
@@ -163,7 +174,9 @@ function TaxonomyManager({
       setError(t('taxonomy.nameRequired'))
       return
     }
-    const response = await onMutation('POST', `/${singular}/${encodeURIComponent(editingId)}/rename`, { name: editingName })
+    // Two-segment path is understood by both the current Host and the first
+    // 0.1.0-dev.0 build, so renaming also works before the Host is reloaded.
+    const response = await onMutation('POST', `/${singular}/${encodeURIComponent(editingId)}`, { name: editingName })
     if (response.ok) {
       setEditingId(null)
       setError('')
@@ -276,7 +289,7 @@ function HistoryDialog({
                 <div className="dsh-rk-history-sub">
                   {source ? t('lib.versionFrom', { seq: source.seq }) : version.reason === 'restore' && version.restoredFromVersionId ? t('lib.versionReason.restore') : null}
                 </div>
-                {openId === version.id ? <pre className="dsh-rk-history-body">{version.body || t('rules.detail.noBody')}</pre> : null}
+                {openId === version.id ? <MarkdownPane source={version.body} t={t} className="is-history" /> : null}
                 <div className="dsh-rk-history-actions">
                   <button type="button" className="dsh-rk-btn is-ghost is-small" onClick={() => setOpenId(openId === version.id ? null : version.id)}>
                     <Icon name="eye" size={13} />{openId === version.id ? t('lib.hideVersion') : t('lib.viewVersion')}
@@ -507,10 +520,10 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
     if (response.ok) setConfirmDelete(false)
   }
 
-  const handleRestoreDeleted = async (): Promise<void> => {
+  const handleRestoreDeleted = async (keepDraft: boolean): Promise<void> => {
     if (!selectedView || busy) return
     const response = await onMutation('POST', `/rules/${encodeURIComponent(selectedView.id)}/restore`, {})
-    if (response.ok && response.state) {
+    if (response.ok && response.state && !keepDraft) {
       const updated = response.state.rules.find((rule) => rule.id === selectedView.id)
       if (updated) setDraft(draftFrom(updated))
     }
@@ -522,7 +535,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
       setPendingRestore({ kind: 'deleted' })
       return
     }
-    void handleRestoreDeleted()
+    void handleRestoreDeleted(false)
   }
 
   const handleRestoreVersion = async (versionId: string): Promise<void> => {
@@ -618,13 +631,16 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
             <input type="search" value={search} placeholder={t('lib.searchPlaceholder')} aria-label={t('lib.searchPlaceholder')} onChange={(event) => setSearch(event.target.value)} />
             {search ? <button type="button" className="dsh-rk-search-clear" aria-label={t('app.close')} onClick={() => setSearch('')}><Icon name="close" size={11} /></button> : null}
           </label>
-          <label className="dsh-rk-select-wrap is-sort">
-            <select aria-label={t('lib.sort.updated')} value={sort} onChange={(event) => setSort(event.target.value as 'updated' | 'title')}>
-              <option value="updated">{t('lib.sort.updated')}</option>
-              <option value="title">{t('lib.sort.title')}</option>
-            </select>
-            <Icon name="chevron" size={12} className="dsh-rk-select-caret" />
-          </label>
+          <SelectMenu
+            className="is-sort"
+            ariaLabel={t('lib.sort.updated')}
+            value={sort}
+            options={[
+              { value: 'updated', label: t('lib.sort.updated') },
+              { value: 'title', label: t('lib.sort.title') },
+            ]}
+            onChange={(next) => setSort(next as 'updated' | 'title')}
+          />
         </div>
         <div className="dsh-rk-lib-list-scroll">
           {visibleRules.length === 0 ? <EmptyState title={t('lib.emptyList')} /> : visibleRules.map((rule) => {
@@ -689,33 +705,37 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
                 />
               </label>
               <div className="dsh-rk-field-row">
-                <label className="dsh-rk-field">
+                <div className="dsh-rk-field">
                   <span>{t('lib.editor.categoryLabel')}</span>
-                  <span className="dsh-rk-native-select">
-                    <select
-                      value={draft.categoryId ?? ''}
-                      disabled={editorDisabled}
-                      onChange={(event) => setDraft((current) => ({ ...current, categoryId: event.target.value === '' ? null : event.target.value }))}
-                    >
-                      <option value="">{t('lib.editor.categoryNone')}</option>
-                      {state.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
-                    </select>
-                    <Icon name="chevron" size={12} />
-                  </span>
-                </label>
+                  <SelectMenu
+                    className="is-field"
+                    ariaLabel={t('lib.editor.categoryLabel')}
+                    value={draft.categoryId ?? ''}
+                    disabled={editorDisabled}
+                    options={[
+                      { value: '', label: t('lib.editor.categoryNone') },
+                      ...state.categories.map((category) => ({ value: category.id, label: category.name })),
+                    ]}
+                    onChange={(next) => setDraft((current) => ({ ...current, categoryId: next === '' ? null : next }))}
+                  />
+                </div>
                 {!creating && selectedView ? (
-                  <label className="dsh-rk-field">
+                  <div className="dsh-rk-field">
                     <span>{t('lib.editor.statusLabel')}</span>
-                    <span className="dsh-rk-native-select">
-                      <select value={selectedView.status} disabled={busy || selectedView.status === 'deleted'} onChange={(event) => { void handleStatus(event.target.value as RuleStatus) }}>
-                        {selectedView.status === 'deleted' ? <option value="deleted">{t('status.deleted')}</option> : null}
-                        <option value="active">{t('status.active')}</option>
-                        <option value="disabled">{t('status.disabled')}</option>
-                        <option value="archived">{t('status.archived')}</option>
-                      </select>
-                      <Icon name="chevron" size={12} />
-                    </span>
-                  </label>
+                    <SelectMenu
+                      className="is-field"
+                      ariaLabel={t('lib.editor.statusLabel')}
+                      value={selectedView.status}
+                      disabled={busy || selectedView.status === 'deleted'}
+                      options={[
+                        ...(selectedView.status === 'deleted' ? [{ value: 'deleted', label: t('status.deleted'), leading: <i className="dsh-rk-status-dot is-deleted" aria-hidden="true" /> }] : []),
+                        { value: 'active', label: t('status.active'), leading: <i className="dsh-rk-status-dot is-active" aria-hidden="true" /> },
+                        { value: 'disabled', label: t('status.disabled'), leading: <i className="dsh-rk-status-dot is-disabled" aria-hidden="true" /> },
+                        { value: 'archived', label: t('status.archived'), leading: <i className="dsh-rk-status-dot is-archived" aria-hidden="true" /> },
+                      ]}
+                      onChange={(next) => { void handleStatus(next as RuleStatus) }}
+                    />
+                  </div>
                 ) : null}
               </div>
               <div className="dsh-rk-field">
@@ -737,17 +757,16 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
                   </div>
                 )}
               </div>
-              <label className="dsh-rk-field dsh-rk-body-field">
+              <div className="dsh-rk-field dsh-rk-body-field">
                 <span className="dsh-rk-field-between"><span>{t('lib.editor.bodyLabel')}</span><small>{t('lib.editor.charCount', { count: draft.body.length })}</small></span>
-                <textarea
+                <MarkdownEditor
                   value={draft.body}
-                  rows={14}
-                  spellCheck={false}
+                  t={t}
                   disabled={editorDisabled}
                   placeholder={t('lib.editor.bodyPlaceholder')}
-                  onChange={(event) => setDraft((current) => ({ ...current, body: event.target.value }))}
+                  onChange={(next) => setDraft((current) => ({ ...current, body: next }))}
                 />
-              </label>
+              </div>
               {selectedView && selectedView.status !== 'deleted' ? (
                 <div className="dsh-rk-editor-usage">
                   <h3>{t('lib.usageTitle')}</h3>
@@ -812,7 +831,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
           }}
         />
       ) : null}
-      {pendingRestore ? (
+      {pendingRestore && pendingRestore.kind === 'version' ? (
         <ConfirmDialog
           t={t}
           title={t('lib.restoreUnsavedTitle')}
@@ -825,16 +844,30 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
           onConfirm={() => {
             const action = pendingRestore
             setPendingRestore(null)
-            if (action.kind === 'version') void handleRestoreVersion(action.versionId)
-            else void handleRestoreDeleted()
+            void handleRestoreVersion(action.versionId)
           }}
+        />
+      ) : null}
+      {pendingRestore && pendingRestore.kind === 'deleted' ? (
+        <ConfirmDialog
+          t={t}
+          title={t('lib.restoreDeletedUnsavedTitle')}
+          body={t('lib.restoreDeletedUnsavedBody')}
+          confirmLabel={t('lib.restoreKeepDraft')}
+          secondaryLabel={t('lib.restoreUnsavedConfirm')}
+          secondaryDanger
+          cancelLabel={t('app.cancel')}
+          busy={busy}
+          onCancel={() => setPendingRestore(null)}
+          onConfirm={() => { setPendingRestore(null); void handleRestoreDeleted(true) }}
+          onSecondary={() => { setPendingRestore(null); void handleRestoreDeleted(false) }}
         />
       ) : null}
       {confirmDelete && selectedView ? (
         <ConfirmDialog
           t={t}
           title={t('lib.deleteConfirmTitle', { title: selectedView.title })}
-          body={t('lib.deleteConfirmBody')}
+          body={dirty ? t('lib.deleteConfirmDirtyBody') : t('lib.deleteConfirmBody')}
           confirmLabel={t('lib.deleteConfirmButton')}
           danger
           busy={busy}
