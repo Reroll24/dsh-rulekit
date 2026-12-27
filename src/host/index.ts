@@ -114,10 +114,12 @@ export function apply(ctx: HostContextLike, config: RulekitConfig = {}): void {
       listTargets,
       beforeStateRead: async () => {
         if (reconciled) return
-        reconciled = true
         try {
           const targets = await listTargets()
-          await currentEngine.reconcile(targets)
+          const outcome = await currentEngine.reconcile(targets)
+          // Keep retrying on later state reads until every recorded target is
+          // consistent; failures are also recorded in state.lastWrite.
+          if (outcome.issues.length === 0) reconciled = true
         } catch (error) {
           ctx.logger?.warn?.('[dsh-rulekit] startup reconcile failed: %s', errorText(error))
         }
