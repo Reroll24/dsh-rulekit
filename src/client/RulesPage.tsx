@@ -10,6 +10,7 @@ import {
   Portal,
   Switch,
   TagList,
+  useDialogFocus,
   cx,
   formatTime,
   statusText,
@@ -30,6 +31,7 @@ interface Props {
   busy: boolean
   writeStatus: WriteStatus
   writeMessage: string
+  writeTargetId: string | null
   statusLabel: string
   onRetry: () => void
   actions: RulesActions
@@ -89,6 +91,7 @@ function DetailPopover({
   onEdit: () => void
 }): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
+  useDialogFocus(ref)
   useEffect(() => {
     const onPointer = (event: MouseEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node)) onClose()
@@ -187,13 +190,13 @@ function PreviewDialog({ target, t, onClose }: { target: TargetView; t: Translat
     )
   }
   return (
-    <Modal title={t('rules.preview.title')} onClose={onClose} width={720} footer={<button type="button" className="dsh-rk-btn" onClick={onClose}>{t('app.close')}</button>}>
+    <Modal title={t('rules.preview.title')} onClose={onClose} closeLabel={t('app.close')} width={720} footer={<button type="button" className="dsh-rk-btn" onClick={onClose}>{t('app.close')}</button>}>
       {content}
     </Modal>
   )
 }
 
-export function RulesPage({ state, t, busy, writeStatus, writeMessage, statusLabel, onRetry, actions, onOpenRule }: Props): ReactNode {
+export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTargetId, statusLabel, onRetry, actions, onOpenRule }: Props): ReactNode {
   const [scope, setScope] = useState('global')
   const [selectedByScope, setSelectedByScope] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
@@ -284,7 +287,19 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, statusLab
   }, [categories, categoryFilter, inheritedSet, search, state.rules, t, tagFilter, tags, target])
 
   const popoverRule = popover ? rules.get(popover.ruleId) : undefined
-  const statusClass = writeStatus === 'failed' ? 'is-error' : writeStatus === 'writing' ? 'is-working' : writeStatus === 'idle' ? 'is-idle' : 'is-ok'
+  const writeHere = writeTargetId === null || writeTargetId === target?.id
+  const shownWriteStatus = writeHere ? writeStatus : 'idle'
+  const shownWriteMessage = writeHere ? writeMessage : ''
+  const shownStatusLabel = writeHere ? statusLabel : t('rules.ready')
+  const statusClass = shownWriteStatus === 'failed' ? 'is-error' : shownWriteStatus === 'writing' ? 'is-working' : shownWriteStatus === 'idle' ? 'is-idle' : 'is-ok'
+
+  useEffect(() => {
+    if (categoryFilter !== 'all' && !state.categories.some((item) => item.id === categoryFilter)) setCategoryFilter('all')
+  }, [categoryFilter, state.categories])
+
+  useEffect(() => {
+    if (tagFilter !== 'all' && !state.tags.some((item) => item.id === tagFilter)) setTagFilter('all')
+  }, [state.tags, tagFilter])
 
   if (!target) {
     return <div className="dsh-rk-workarea"><EmptyState title={t('rules.emptyLocal')} /></div>
@@ -302,7 +317,7 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, statusLab
     setDragOver(false)
     const ruleId = event.dataTransfer.getData('text/dsh-rule-id') || draggingId
     setDraggingId(null)
-    if (!ruleId || busy) return
+    if (!ruleId || busy || !target.available) return
     const rule = rules.get(ruleId)
     if (!rule || rule.status !== 'active') return
     const inherited = inheritedSet.has(ruleId)
@@ -355,15 +370,16 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, statusLab
           <span className="dsh-rk-filecount">{t('rules.fileCount', { count: scopeTargets.length })}</span>
         </div>
         <div className="dsh-rk-toolbar-tail">
+          {!target.available ? <span className="dsh-rk-write-detail" title={target.unavailableReason}>{t('rules.unavailable')}</span> : null}
           <button type="button" className="dsh-rk-btn is-ghost" disabled={busy} onClick={() => setPreviewTarget(target)}>
             <Icon name="eye" size={14} />{t('rules.preview')}
           </button>
-          <span className={`dsh-rk-write-status ${statusClass}`} title={writeMessage}>
-            {writeStatus === 'writing' ? <span className="dsh-rk-spinner is-small" /> : <i className="dsh-rk-write-dot" />}
-            {statusLabel}
+          <span className={`dsh-rk-write-status ${statusClass}`} title={shownWriteMessage}>
+            {shownWriteStatus === 'writing' ? <span className="dsh-rk-spinner is-small" /> : <i className="dsh-rk-write-dot" />}
+            {shownStatusLabel}
           </span>
-          {writeStatus === 'failed' && writeMessage ? <span className="dsh-rk-write-detail">{writeMessage}</span> : null}
-          {writeStatus === 'failed' ? <button type="button" className="dsh-rk-btn is-danger is-small" disabled={busy} onClick={onRetry}>{t('rules.retry')}</button> : null}
+          {shownWriteStatus === 'failed' && shownWriteMessage ? <span className="dsh-rk-write-detail">{shownWriteMessage}</span> : null}
+          {shownWriteStatus === 'failed' ? <button type="button" className="dsh-rk-btn is-danger is-small" disabled={busy} onClick={onRetry}>{t('rules.retry')}</button> : null}
         </div>
       </section>
 
@@ -392,7 +408,7 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, statusLab
             {target.kind === 'workspace_file' ? (
               <div className="dsh-rk-stage-group is-inherited">
                 <div className="dsh-rk-group-head">
-                  <span className="dsh-rk-group-title"><i className="dsh-rk-group-dot is-blue" />{t('rules.inherited')}<span className="dsh-rk-mini-badge">{t('rules.inherited')}</span></span>
+                  <span className="dsh-rk-group-title"><i className="dsh-rk-group-dot is-blue" />{t('rules.inherited')}</span>
                   <small>{t('rules.inheritedNote')}</small>
                 </div>
                 {inheritedRules.length === 0 ? <p className="dsh-rk-group-empty">{t('rules.emptyInherited')}</p> : inheritedRules.map((rule) => (
@@ -443,7 +459,7 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, statusLab
                       <div className="dsh-rk-rulecard-controls">
                         <Switch
                           checked={member.writeEnabled}
-                          disabled={busy || !active}
+                          disabled={busy || !active || !target.available}
                           label={rule.title}
                           onChange={(next) => actions.toggle(target, rule, next)}
                         />
@@ -452,7 +468,7 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, statusLab
                           className="dsh-rk-remove-btn"
                           aria-label={`${t('rules.remove')}：${rule.title}`}
                           title={t('rules.remove')}
-                          disabled={busy}
+                          disabled={busy || !target.available}
                           onClick={(event) => { event.stopPropagation(); actions.remove(target, rule, member.writeEnabled) }}
                         >
                           <Icon name="close" size={13} />
@@ -508,12 +524,12 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, statusLab
               <article
                 key={rule.id}
                 className={cx('dsh-rk-rulecard is-candidate', draggingId === rule.id && 'is-dragging')}
-                draggable={!busy}
+                draggable={!busy && target.available}
                 tabIndex={0}
                 onClick={(event) => openDetail(rule.id, event)}
                 onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); setPopover({ ruleId: rule.id, x: window.innerWidth / 2, y: window.innerHeight / 2 }) } }}
                 onDragStart={(event) => {
-                  if (busy) {
+                  if (busy || !target.available) {
                     event.preventDefault()
                     return
                   }
@@ -531,7 +547,7 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, statusLab
                   <RuleMeta rule={rule} categories={categories} tags={tags} />
                 </div>
                 <div className="dsh-rk-rulecard-side">
-                  <button type="button" className="dsh-rk-btn is-add is-small" disabled={busy} onClick={(event) => { event.stopPropagation(); actions.add(target, rule) }}>
+                  <button type="button" className="dsh-rk-btn is-add is-small" disabled={busy || !target.available} onClick={(event) => { event.stopPropagation(); actions.add(target, rule) }}>
                     <Icon name="plus" size={12} />{t('app.add')}
                   </button>
                 </div>

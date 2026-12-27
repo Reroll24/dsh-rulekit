@@ -1,4 +1,4 @@
-import type { AppState, TargetView } from '../shared/types.ts'
+import type { AppState, TargetView } from './types.ts'
 
 function withTarget(state: AppState, targetId: string, change: (target: TargetView) => TargetView): AppState {
   return {
@@ -36,14 +36,29 @@ export function optimisticRemove(state: AppState, targetId: string, ruleId: stri
   }))
 }
 
-/** Undo of a removal restores the member with its prior write switch, including paused. */
-export function optimisticRestoreMember(state: AppState, targetId: string, ruleId: string, writeEnabled: boolean, nowIso: string): AppState {
-  return withTarget(state, targetId, (target) => ({
-    ...target,
-    members: target.members.some((item) => item.ruleId === ruleId)
-      ? target.members.map((item) => item.ruleId === ruleId ? { ...item, writeEnabled } : item)
-      : [...target.members, { ruleId, writeEnabled, addedAt: nowIso }],
-    revision: target.revision + 1,
-    updatedAt: nowIso,
-  }))
+/** Undo of a removal restores the member at its prior slot with its prior write switch. */
+export function optimisticRestoreMember(
+  state: AppState,
+  targetId: string,
+  ruleId: string,
+  writeEnabled: boolean,
+  nowIso: string,
+  position?: number,
+): AppState {
+  return withTarget(state, targetId, (target) => {
+    let members
+    if (target.members.some((item) => item.ruleId === ruleId)) {
+      members = target.members.map((item) => item.ruleId === ruleId ? { ...item, writeEnabled } : item)
+    } else {
+      members = [...target.members]
+      const at = Math.max(0, Math.min(members.length, Math.trunc(position ?? members.length)))
+      members.splice(at, 0, { ruleId, writeEnabled, addedAt: nowIso })
+    }
+    return {
+      ...target,
+      members,
+      revision: target.revision + 1,
+      updatedAt: nowIso,
+    }
+  })
 }

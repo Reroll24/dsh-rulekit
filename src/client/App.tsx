@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiFailure, ApiSuccess, AppState, RuleView, TargetView } from '../shared/types.ts'
 import { api } from './api.ts'
 import { useTranslator, type TranslationKey } from './i18n.ts'
-import { optimisticAdd, optimisticRemove, optimisticRestoreMember, optimisticToggle } from './optimistic.ts'
+import { optimisticAdd, optimisticRemove, optimisticRestoreMember, optimisticToggle } from '../shared/optimistic.ts'
 import { LibraryPage } from './LibraryPage.tsx'
 import { RulesPage } from './RulesPage.tsx'
 import { Icon, Portal, RulekitIcon } from './ui.tsx'
@@ -15,6 +15,7 @@ export interface LocaleContext {
 type WriteUiState = 'idle' | 'writing' | 'written' | 'unchanged' | 'failed'
 
 interface UndoOperation {
+  targetId: string
   optimistic: (state: AppState, nowIso: string) => AppState
   method: string
   path: string
@@ -23,6 +24,7 @@ interface UndoOperation {
 }
 
 interface OptimisticOperation {
+  targetId: string
   optimistic: (state: AppState, nowIso: string) => AppState
   method: string
   path: string
@@ -35,6 +37,7 @@ interface ToastState {
   id: number
   message: string
   undo?: UndoOperation
+  scope: 'rules' | 'library'
 }
 
 export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
@@ -45,6 +48,7 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
   const [busy, setBusy] = useState(false)
   const [writeStatus, setWriteStatus] = useState<WriteUiState>('idle')
   const [writeMessage, setWriteMessage] = useState('')
+  const [writeTargetId, setWriteTargetId] = useState<string | null>(null)
   const [page, setPage] = useState<'rules' | 'library'>('rules')
   const [toast, setToast] = useState<ToastState | null>(null)
   const [focusRule, setFocusRule] = useState<{ id: string; nonce: number } | null>(null)
@@ -60,10 +64,10 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
     }
   }
 
-  const showToast = (message: string, undo?: UndoOperation) => {
+  const showToast = (message: string, undo: UndoOperation | undefined, scope: ToastState['scope']) => {
     clearToastTimer()
     const id = Date.now() + Math.random()
-    setToast({ id, message, ...(undo === undefined ? {} : { undo }) })
+    setToast({ id, message, scope, ...(undo === undefined ? {} : { undo }) })
     toastTimer.current = window.setTimeout(() => {
       setToast((current) => current?.id === id ? null : current)
       toastTimer.current = null
@@ -77,6 +81,12 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
     if (response.ok && response.state) {
       setState(response.state)
       setLoadError('')
+      if (initial) {
+        const last = response.state.lastWrite
+        setWriteStatus(last?.status ?? 'idle')
+        setWriteMessage(last?.message ?? '')
+        setWriteTargetId(last?.targetIds?.length === 1 ? last.targetIds[0]! : null)
+      }
     } else {
       setLoadError(response.ok ? t('rules.preview.failed') : response.error.message)
     }
@@ -101,7 +111,9 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
   const runOptimistic = async (operation: OptimisticOperation): Promise<void> => {
     if (busy) return
     retryRef.current = null
+    const previous = state
     setBusy(true)
+    setWriteTargetId(operation.targetId)
     setWriteStatus('writing')
     setWriteMessage('')
     setSidebarPulse(true)
@@ -115,13 +127,14 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
       setWriteStatus(status)
       const message = response.message || operation.fallbackMessage
       setWriteMessage(message)
-      showToast(message, operation.undo)
+      showToast(message, operation.undo, 'rules')
     } else {
       if (response.state) setState(response.state)
+      else if (previous !== null) setState(previous)
       else await refreshState(false)
       setWriteStatus('failed')
       setWriteMessage(response.error.message)
-      showToast(response.error.message)
+      showToast(response.error.message, undefined, 'rules')
       retryRef.current = () => { void runOptimistic(operation) }
     }
     setBusy(false)
@@ -131,7 +144,10 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
     if (busy) return
     clearToastTimer()
     setToast(null)
+    retryRef.current = null
+    const previous = state
     setBusy(true)
+    setWriteTargetId(undo.targetId)
     setWriteStatus('writing')
     const nowIso = new Date().toISOString()
     setState((current) => current === null ? current : undo.optimistic(current, nowIso))
@@ -141,13 +157,15 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
       if (response.state) setState(response.state)
       setWriteStatus(response.write?.status === 'unchanged' ? 'unchanged' : 'written')
       setWriteMessage(undo.message)
-      showToast(undo.message)
+      showToast(undo.message, undefined, 'rules')
     } else {
       if (response.state) setState(response.state)
+      else if (previous !== null) setState(previous)
       else await refreshState(false)
       setWriteStatus('failed')
       setWriteMessage(response.error.message)
-      showToast(response.error.message)
+      showToast(response.error.message, undefined, 'rules')
+      retryRef.current = () => { void runUndo(undo) }
     }
     setBusy(false)
   }
@@ -155,12 +173,14 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
   const firstPageActions = {
     add(target: TargetView, rule: RuleView): void {
       void runOptimistic({
+        targetId: target.id,
         optimistic: (current, now) => optimisticAdd(current, target.id, rule.id, now),
         method: 'POST',
         path: `/targets/${encodeURIComponent(target.id)}/members`,
         body: { ruleId: rule.id },
         fallbackMessage: t('rules.toast.added', { title: rule.title }),
         undo: {
+          targetId: target.id,
           optimistic: (current, now) => optimisticRemove(current, target.id, rule.id, now),
           method: 'POST',
           path: `/targets/${encodeURIComponent(target.id)}/members/${encodeURIComponent(rule.id)}/remove`,
@@ -171,12 +191,14 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
     },
     toggle(target: TargetView, rule: RuleView, next: boolean): void {
       void runOptimistic({
+        targetId: target.id,
         optimistic: (current, now) => optimisticToggle(current, target.id, rule.id, next, now),
         method: 'PATCH',
         path: `/targets/${encodeURIComponent(target.id)}/members/${encodeURIComponent(rule.id)}`,
         body: { writeEnabled: next },
         fallbackMessage: next ? t('rules.toast.toggledOn', { title: rule.title }) : t('rules.toast.toggledOff', { title: rule.title }),
         undo: {
+          targetId: target.id,
           optimistic: (current, now) => optimisticToggle(current, target.id, rule.id, !next, now),
           method: 'PATCH',
           path: `/targets/${encodeURIComponent(target.id)}/members/${encodeURIComponent(rule.id)}`,
@@ -186,17 +208,26 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
       })
     },
     remove(target: TargetView, rule: RuleView, previousWriteEnabled: boolean): void {
+      const position = target.members.findIndex((item) => item.ruleId === rule.id)
+      const restorePosition = position >= 0 ? position : undefined
       void runOptimistic({
+        targetId: target.id,
         optimistic: (current, now) => optimisticRemove(current, target.id, rule.id, now),
         method: 'POST',
         path: `/targets/${encodeURIComponent(target.id)}/members/${encodeURIComponent(rule.id)}/remove`,
         body: {},
         fallbackMessage: t('rules.toast.removed', { title: rule.title }),
         undo: {
-          optimistic: (current, now) => optimisticRestoreMember(current, target.id, rule.id, previousWriteEnabled, now),
+          targetId: target.id,
+          optimistic: (current, now) => optimisticRestoreMember(current, target.id, rule.id, previousWriteEnabled, now, restorePosition),
           method: 'POST',
           path: `/targets/${encodeURIComponent(target.id)}/members`,
-          body: { ruleId: rule.id, writeEnabled: previousWriteEnabled },
+          body: {
+            ruleId: rule.id,
+            writeEnabled: previousWriteEnabled,
+            restore: true,
+            ...(restorePosition === undefined ? {} : { position: restorePosition }),
+          },
           message: t('toast.undone'),
         },
       })
@@ -209,10 +240,12 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
     if (!mounted.current) return response
     if (response.ok) {
       if (response.state) setState(response.state)
-      if (response.message) showToast(response.message)
+      else await refreshState(false)
+      if (response.message) showToast(response.message, undefined, 'library')
     } else {
       if (response.state) setState(response.state)
-      showToast(response.error.message)
+      else await refreshState(false)
+      showToast(response.error.message, undefined, 'library')
     }
     setBusy(false)
     return response
@@ -269,6 +302,7 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
               busy={busy}
               writeStatus={writeStatus}
               writeMessage={writeMessage}
+              writeTargetId={writeTargetId}
               statusLabel={statusText}
               onRetry={() => retryRef.current?.()}
               actions={firstPageActions}
@@ -288,7 +322,7 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
         </>
       )}
 
-      {toast ? (
+      {toast && toast.scope === page ? (
         <Portal>
           <div className="dsh-rk-toast" role="status" key={toast.id}>
             <span className="dsh-rk-toast-mark"><Icon name="check" size={13} /></span>

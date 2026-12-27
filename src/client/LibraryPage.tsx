@@ -38,7 +38,8 @@ interface Props {
 }
 
 type StatusFilter = 'all' | RuleStatus
-type PendingSwitch = { kind: 'select'; id: string } | { kind: 'create' }
+type PendingSwitch = { kind: 'select'; id: string; applyFocus?: boolean } | { kind: 'create' }
+type PendingRestore = { kind: 'version'; versionId: string } | { kind: 'deleted' }
 
 interface Draft {
   title: string
@@ -99,6 +100,7 @@ function ConfirmDialog({
     <Modal
       title={title}
       onClose={onCancel}
+      closeLabel={t('app.close')}
       width={440}
       footer={(
         <>
@@ -177,7 +179,7 @@ function TaxonomyManager({
 
   const deleting = items.find((item) => item.id === deletingId)
   return (
-    <Modal title={t('taxonomy.title')} onClose={onClose} width={500} footer={<button type="button" className="dsh-rk-btn" onClick={onClose}>{t('app.close')}</button>}>
+    <Modal title={t('taxonomy.title')} onClose={onClose} closeLabel={t('app.close')} width={500} footer={<button type="button" className="dsh-rk-btn" onClick={onClose}>{t('app.close')}</button>}>
       <div className="dsh-rk-taxonomy-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={kind === 'categories'} className={kind === 'categories' ? 'is-active' : ''} onClick={() => switchKind('categories')}>{t('taxonomy.categories')}<span>{state.categories.length}</span></button>
         <button type="button" role="tab" aria-selected={kind === 'tags'} className={kind === 'tags' ? 'is-active' : ''} onClick={() => switchKind('tags')}>{t('taxonomy.tags')}<span>{state.tags.length}</span></button>
@@ -201,7 +203,7 @@ function TaxonomyManager({
           <div className="dsh-rk-taxonomy-row" key={item.id}>
             {editingId === item.id ? (
               <>
-                <input type="text" value={editingName} maxLength={40} autoFocus disabled={busy} onChange={(event) => setEditingName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void rename() } if (event.key === 'Escape') setEditingId(null) }} />
+                <input type="text" value={editingName} maxLength={40} autoFocus disabled={busy} onChange={(event) => setEditingName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void rename() } if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditingId(null) } }} />
                 <button type="button" className="dsh-rk-btn is-primary is-small" disabled={busy} onClick={() => { void rename() }}>{t('app.save')}</button>
                 <button type="button" className="dsh-rk-btn is-small" disabled={busy} onClick={() => setEditingId(null)}>{t('app.cancel')}</button>
               </>
@@ -232,6 +234,8 @@ function HistoryDialog({
   t,
   view,
   detail,
+  detailError,
+  retention,
   busy,
   onRestore,
   onClose,
@@ -239,6 +243,8 @@ function HistoryDialog({
   t: Translate
   view: RuleView
   detail: RuleDetail | null
+  detailError: string
+  retention: AppState['retention']
   busy: boolean
   onRestore: (versionId: string) => void
   onClose: () => void
@@ -246,13 +252,13 @@ function HistoryDialog({
   const [openId, setOpenId] = useState<string | null>(null)
   const versions = detail ? [...detail.rule.versions].sort((a, b) => b.seq - a.seq) : []
   return (
-    <Modal title={t('lib.historyTitle')} onClose={onClose} width={600} footer={<button type="button" className="dsh-rk-btn" onClick={onClose}>{t('app.close')}</button>}>
+    <Modal title={t('lib.historyTitle')} onClose={onClose} closeLabel={t('app.close')} width={600} footer={<button type="button" className="dsh-rk-btn" onClick={onClose}>{t('app.close')}</button>}>
       <div className="dsh-rk-history-head">
         <strong>{view.title}</strong>
         <span>{t('lib.historyCount', { count: versions.length || view.versionCount })}</span>
       </div>
-      <p className="dsh-rk-history-note">{t('lib.historyNote')}</p>
-      {detail === null ? <div className="dsh-rk-preview-loading"><span className="dsh-rk-spinner" />{t('rules.preview.loading')}</div> : versions.length === 0 ? <div className="dsh-rk-taxonomy-empty">{t('lib.historyEmpty')}</div> : (
+      <p className="dsh-rk-history-note">{t('lib.historyNote', { keep: retention.keep, hotHours: retention.hotHours, minKeep: retention.minKeep })}</p>
+      {detailError ? <div className="dsh-rk-alert is-error">{detailError}</div> : detail === null ? <div className="dsh-rk-preview-loading"><span className="dsh-rk-spinner" />{t('rules.preview.loading')}</div> : versions.length === 0 ? <div className="dsh-rk-taxonomy-empty">{t('lib.historyEmpty')}</div> : (
         <div className="dsh-rk-history-list">
           {versions.map((version) => {
             const current = sameVersionContent(version, view)
@@ -303,6 +309,9 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
   const [historyOpen, setHistoryOpen] = useState(false)
   const [taxonomyOpen, setTaxonomyOpen] = useState(false)
   const [detail, setDetail] = useState<RuleDetail | null>(null)
+  const [detailError, setDetailError] = useState<{ id: string; message: string } | null>(null)
+  const [detailNonce, setDetailNonce] = useState(0)
+  const [pendingRestore, setPendingRestore] = useState<PendingRestore | null>(null)
 
   const rulesById = useMemo(() => new Map(state.rules.map((rule) => [rule.id, rule])), [state.rules])
   const categories = useMemo(() => new Map(state.categories.map((item) => [item.id, item])), [state.categories])
@@ -339,6 +348,8 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
     setSelectedId(id)
     setPendingSwitch(null)
     setConfirmDelete(false)
+    const view = rulesById.get(id)
+    if (view) setDraft(draftFrom(view))
   }
 
   const doCreate = () => {
@@ -375,18 +386,49 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
     if (view) setDraft(draftFrom(view))
   }, [creating, selectedId])
 
+  // Taxonomy edits mutate current rules server-side; drop references to items
+  // that no longer exist from the draft so it neither looks dirty nor fails to save.
+  useEffect(() => {
+    setDraft((current) => {
+      const categoryId = current.categoryId !== null && state.categories.some((item) => item.id === current.categoryId)
+        ? current.categoryId
+        : null
+      const tagIds = current.tagIds.filter((id) => state.tags.some((item) => item.id === id))
+      if (categoryId === current.categoryId && tagIds.length === current.tagIds.length) return current
+      return { ...current, categoryId, tagIds }
+    })
+  }, [state.categories, state.tags])
+
+  useEffect(() => {
+    if (categoryFilter !== 'all' && categoryFilter !== 'none' && !state.categories.some((item) => item.id === categoryFilter)) {
+      setCategoryFilter('all')
+    }
+  }, [categoryFilter, state.categories])
+
+  useEffect(() => {
+    if (tagFilter !== 'all' && !state.tags.some((item) => item.id === tagFilter)) setTagFilter('all')
+  }, [state.tags, tagFilter])
+
   useEffect(() => {
     if (!selectedId || creating) {
       setDetail(null)
+      setDetailError(null)
       return
     }
     let alive = true
+    setDetail(null)
+    setDetailError(null)
     void api.getRule(selectedId).then((response) => {
       if (!alive) return
-      setDetail(response.ok ? response.detail : null)
+      if (response.ok) {
+        setDetail(response.detail)
+      } else {
+        setDetail(null)
+        setDetailError({ id: selectedId, message: response.error.message })
+      }
     })
     return () => { alive = false }
-  }, [creating, selectedId, selectedView?.revision])
+  }, [creating, detailNonce, selectedId, selectedView?.revision])
 
   useEffect(() => {
     if (!focusRule) return
@@ -399,7 +441,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
       setStatusFilter(view.status === 'archived' ? 'archived' : view.status === 'deleted' ? 'deleted' : 'all')
       doSelect(view.id)
     }
-    if (dirty) setPendingSwitch({ kind: 'select', id: view.id })
+    if (dirty) setPendingSwitch({ kind: 'select', id: view.id, applyFocus: true })
     else apply()
   }, [focusRule?.nonce])
 
@@ -424,6 +466,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
 
   const handleSave = async (): Promise<void> => {
     if (busy || !dirty) return
+    if (draft.title.trim() === '') return
     if (creating) {
       const oldIds = new Set(state.rules.map((rule) => rule.id))
       const response = await onMutation('POST', '/rules', { ...draft, tagIds: [...draft.tagIds] })
@@ -472,6 +515,15 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
     }
   }
 
+  const requestRestoreDeleted = (): void => {
+    if (busy) return
+    if (dirty) {
+      setPendingRestore({ kind: 'deleted' })
+      return
+    }
+    void handleRestoreDeleted()
+  }
+
   const handleRestoreVersion = async (versionId: string): Promise<void> => {
     if (!selectedView || busy) return
     const response = await onMutation('POST', `/rules/${encodeURIComponent(selectedView.id)}/versions/${encodeURIComponent(versionId)}/restore`, {})
@@ -479,6 +531,16 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
       const updated = response.state.rules.find((rule) => rule.id === selectedView.id)
       if (updated) setDraft(draftFrom(updated))
     }
+  }
+
+  const requestRestoreVersion = (versionId: string): void => {
+    if (busy) return
+    if (dirty) {
+      setHistoryOpen(false)
+      setPendingRestore({ kind: 'version', versionId })
+      return
+    }
+    void handleRestoreVersion(versionId)
   }
 
   const toggleDraftTag = (id: string) => {
@@ -492,6 +554,8 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
     : []
   const editorDisabled = busy || selectedView?.status === 'deleted'
   const editorOpen = creating || selectedView !== undefined
+  const activeDetail = selectedView && detail?.rule.id === selectedView.id ? detail : null
+  const activeDetailError = selectedView && detailError?.id === selectedView.id ? detailError.message : ''
   const onEditorKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
       event.preventDefault()
@@ -602,7 +666,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
               <div className="dsh-rk-editor-head-right">
                 {creating || dirty ? <span className="dsh-rk-save-state is-dirty"><i />{t('lib.editor.unsaved')}</span> : selectedView ? <span className="dsh-rk-save-state"><i /><Icon name="check" size={12} />{t('lib.editor.savedAt', { time: formatTime(selectedView.updatedAt) })}</span> : null}
                 {!creating && selectedView ? (
-                  <button type="button" className="dsh-rk-btn is-ghost is-small" disabled={busy} onClick={() => setHistoryOpen(true)}>
+                  <button type="button" className="dsh-rk-btn is-ghost is-small" disabled={busy} onClick={() => { setDetailNonce((value) => value + 1); setHistoryOpen(true) }}>
                     <Icon name="history" size={14} />{t('lib.history')}<span className="dsh-rk-count is-mini">{detail?.rule.versions.length ?? selectedView.versionCount}</span>
                   </button>
                 ) : null}
@@ -695,7 +759,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
             </div>
             <footer className="dsh-rk-editor-foot">
               {selectedView?.status === 'deleted' ? (
-                <button type="button" className="dsh-rk-btn is-primary" disabled={busy} onClick={() => { void handleRestoreDeleted() }}>
+                <button type="button" className="dsh-rk-btn is-primary" disabled={busy} onClick={requestRestoreDeleted}>
                   <Icon name="restore" size={14} />{t('lib.restoreRule')}
                 </button>
               ) : (
@@ -730,8 +794,36 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
           onConfirm={() => {
             const action = pendingSwitch
             setPendingSwitch(null)
-            if (action.kind === 'select') doSelect(action.id)
-            else doCreate()
+            if (action.kind === 'select') {
+              if (action.applyFocus) {
+                const view = rulesById.get(action.id)
+                if (view) {
+                  setSearch('')
+                  setCategoryFilter('all')
+                  setTagFilter('all')
+                  setStatusFilter(view.status === 'archived' ? 'archived' : view.status === 'deleted' ? 'deleted' : 'all')
+                }
+              }
+              doSelect(action.id)
+            } else doCreate()
+          }}
+        />
+      ) : null}
+      {pendingRestore ? (
+        <ConfirmDialog
+          t={t}
+          title={t('lib.restoreUnsavedTitle')}
+          body={t('lib.restoreUnsavedBody')}
+          confirmLabel={t('lib.restoreUnsavedConfirm')}
+          cancelLabel={t('lib.leaveCancel')}
+          danger
+          busy={busy}
+          onCancel={() => setPendingRestore(null)}
+          onConfirm={() => {
+            const action = pendingRestore
+            setPendingRestore(null)
+            if (action.kind === 'version') void handleRestoreVersion(action.versionId)
+            else void handleRestoreDeleted()
           }}
         />
       ) : null}
@@ -751,9 +843,11 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
         <HistoryDialog
           t={t}
           view={selectedView}
-          detail={detail}
+          detail={activeDetail}
+          detailError={activeDetailError}
+          retention={state.retention}
           busy={busy}
-          onRestore={(versionId) => { void handleRestoreVersion(versionId) }}
+          onRestore={requestRestoreVersion}
           onClose={() => setHistoryOpen(false)}
         />
       ) : null}
