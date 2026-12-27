@@ -210,18 +210,31 @@ export class RulekitEngine {
     const plans: WritePlan[] = []
 
     // Preflight every affected target before touching durable state.
-    for (const targetId of targetIds) {
-      const beforeTarget = before.targets.get(targetId)
-      const afterTarget = after.targets.get(targetId)
-      const fileTarget = afterTarget ?? beforeTarget
-      if (fileTarget === undefined) continue
-      const beforeItems = materializedItems(beforeTarget, before.rules, before.targets)
-      const afterItems = afterTarget === undefined ? [] : materializedItems(afterTarget, after.rules, after.targets)
-      if (outputSignature(beforeItems) === outputSignature(afterItems)) continue
-      const snapshot = await this.port.preflight(fileTarget)
-      const desired = mergeManagedBlock(snapshot.text, afterItems)
-      if (desired === snapshot.text || desired === null) continue
-      plans.push({ target: fileTarget, snapshot, desired })
+    let preflightingTargetId: string | null = null
+    try {
+      for (const targetId of targetIds) {
+        preflightingTargetId = targetId
+        const beforeTarget = before.targets.get(targetId)
+        const afterTarget = after.targets.get(targetId)
+        const fileTarget = afterTarget ?? beforeTarget
+        if (fileTarget === undefined) continue
+        const beforeItems = materializedItems(beforeTarget, before.rules, before.targets)
+        const afterItems = afterTarget === undefined ? [] : materializedItems(afterTarget, after.rules, after.targets)
+        if (outputSignature(beforeItems) === outputSignature(afterItems)) continue
+        const snapshot = await this.port.preflight(fileTarget)
+        const desired = mergeManagedBlock(snapshot.text, afterItems)
+        if (desired === snapshot.text || desired === null) continue
+        plans.push({ target: fileTarget, snapshot, desired })
+      }
+    } catch (error) {
+      const failure = asDomainError(error)
+      this.lastWrite = {
+        status: 'failed',
+        at: this.iso(),
+        message: failure.message,
+        ...(preflightingTargetId === null ? {} : { targetIds: [preflightingTargetId] }),
+      }
+      throw failure
     }
 
     const applied: StoreMutation[] = []
@@ -524,12 +537,19 @@ export class RulekitEngine {
     }
   }
 
-  async addMember(target: TargetView, ruleId: string, expectedTargetRevision?: number, writeEnabled = true): Promise<MutationOutcome> {
+  async addMember(
+    target: TargetView,
+    ruleId: string,
+    expectedTargetRevision?: number,
+    writeEnabled = true,
+    options: { restore?: boolean; position?: number } = {},
+  ): Promise<MutationOutcome> {
     return this.exclusive(async () => {
       const before = this.loadMaps()
       const rule = before.rules.get(ruleId)
       if (rule === undefined) throw new DomainError('NOT_FOUND', '要加入的规则不存在。')
-      if (rule.status !== 'active') throw new DomainError('CONFLICT', '只有启用中的规则可以加入目标。')
+      const restoring = options.restore === true
+      if (!restoring && rule.status !== 'active') throw new DomainError('CONFLICT', '只有启用中的规则可以加入目标。')
       if (!target.available) throw new DomainError('TARGET_UNAVAILABLE', target.unavailableReason || '目标当前不可用。')
       const existing = before.targets.get(target.id)
       const revision = existing?.revision ?? 0
@@ -539,20 +559,33 @@ export class RulekitEngine {
       if (existing?.members.some((member) => member.ruleId === ruleId)) {
         throw new DomainError('CONFLICT', '这条规则已在当前目标的预备生效区中。')
       }
-      if (target.kind === 'workspace_file' && globalEffectiveMembers(before.rules, before.targets).includes(ruleId)) {
+      if (!restoring && target.kind === 'workspace_file' && globalEffectiveMembers(before.rules, before.targets).includes(ruleId)) {
         throw new DomainError('CONFLICT', '这条规则已由全局目标继承，不需要重复加入。')
       }
       const now = this.iso()
       const base = this.storedTargetRecord(target, existing)
+      const members = [...base.members]
+      const entry = { ruleId, writeEnabled, addedAt: now }
+      if (restoring) {
+        // Undo of a removal is an exact inverse: restore the original slot
+        // (and allow a member whose rule is currently inactive) so neither the
+        // managed-block order nor a disabled/archived membership is lost.
+        const at = Math.max(0, Math.min(members.length, Math.trunc(options.position ?? members.length)))
+        members.splice(at, 0, entry)
+      } else {
+        members.push(entry)
+      }
       const next: TargetRecord = {
         ...base,
-        members: [...base.members, { ruleId, writeEnabled, addedAt: now }],
+        members,
         revision: revision + 1,
         updatedAt: now,
       }
       return this.commit(
         [{ table: 'targets', id: target.id, value: next }],
-        writeEnabled ? `已加入规则「${rule.title}」。` : `已恢复规则「${rule.title}」的暂停成员关系。`,
+        restoring
+          ? `已恢复规则「${rule.title}」的成员关系。`
+          : writeEnabled ? `已加入规则「${rule.title}」。` : `已加入规则「${rule.title}」（暂停写回）。`,
       )
     })
   }
@@ -623,8 +656,17 @@ export class RulekitEngine {
       ...(target.available ? {} : { markerError: target.unavailableReason }),
     }
     if (!target.available) return empty
+    let snapshot: FileSnapshot
     try {
-      const snapshot = await this.port.preflight(pseudo)
+      snapshot = await this.port.preflight(pseudo)
+    } catch (error) {
+      return {
+        ...empty,
+        available: false,
+        markerError: error instanceof DomainError ? error.message : errorText(error),
+      }
+    }
+    try {
       const desired = mergeManagedBlock(snapshot.text, items)
       return {
         targetId: target.id,
@@ -638,7 +680,14 @@ export class RulekitEngine {
       }
     } catch (error) {
       if (error instanceof DomainError && error.code === 'MARKER_INVALID') {
-        return { ...empty, available: true, markerError: error.message }
+        return {
+          ...empty,
+          available: true,
+          exists: snapshot.exists,
+          currentText: snapshot.text,
+          proposedText: snapshot.text ?? idealBlock,
+          markerError: error.message,
+        }
       }
       return {
         ...empty,
@@ -678,6 +727,14 @@ export class RulekitEngine {
           at: this.iso(),
           message: `已对账并修复 ${repaired.length} 个目标文件。`,
           targetIds: repaired,
+        }
+      }
+      if (issues.length > 0) {
+        this.lastWrite = {
+          status: 'failed',
+          at: this.iso(),
+          message: `对账未完成：${issues.map((issue) => `${issue.targetId}（${issue.message}）`).join('；')}`,
+          targetIds: issues.map((issue) => issue.targetId),
         }
       }
       return { repaired, issues }

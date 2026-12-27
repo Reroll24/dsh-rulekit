@@ -10,7 +10,9 @@ import type {
 } from '../shared/types.ts'
 import type { RulekitEngine } from './core/engine.ts'
 
-const MAX_BODY_BYTES = 512 * 1024
+// A 100,000-character body can reach roughly 600 KB after JSON escaping
+// (control characters become \uXXXX), so leave headroom above the documented maximum.
+const MAX_BODY_BYTES = 1024 * 1024
 
 type JsonObject = Record<string, unknown>
 
@@ -46,7 +48,7 @@ async function readJsonBody(req: IncomingMessage): Promise<JsonObject> {
   for await (const chunk of req) {
     const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk as Buffer
     total += buffer.length
-    if (total > MAX_BODY_BYTES) throw new HttpError('BAD_REQUEST', '请求体过大（上限 512 KB）。')
+    if (total > MAX_BODY_BYTES) throw new HttpError('BAD_REQUEST', '请求体过大（上限 1 MB）。')
     chunks.push(buffer)
   }
   const text = Buffer.concat(chunks).toString('utf8')
@@ -79,13 +81,33 @@ function optionalTargetRevision(body: JsonObject): number | undefined {
   return body.expectedTargetRevision
 }
 
-function asRuleInput(body: JsonObject): Partial<RuleInput> {
-  return {
-    ...(typeof body.title === 'string' ? { title: body.title } : {}),
-    ...(typeof body.body === 'string' ? { body: body.body } : {}),
-    ...(body.categoryId === null || typeof body.categoryId === 'string' ? { categoryId: body.categoryId } : {}),
-    ...(Array.isArray(body.tagIds) ? { tagIds: body.tagIds as string[] } : {}),
+/**
+ * `requireAll` is used for updates: every editable field must be present.
+ * A field that is present with the wrong type is always rejected instead of
+ * being silently dropped (which would blank the body or clear taxonomy).
+ */
+function asRuleInput(body: JsonObject, requireAll: boolean): Partial<RuleInput> {
+  const has = (key: string): boolean => Object.prototype.hasOwnProperty.call(body, key)
+  const input: Partial<RuleInput> = {}
+  if (has('title') || (requireAll && body.title === undefined)) {
+    if (typeof body.title !== 'string') throw new HttpError('VALIDATION', '规则标题必须是文本。')
+    input.title = body.title
   }
+  if (has('body') || (requireAll && body.body === undefined)) {
+    if (typeof body.body !== 'string') throw new HttpError('VALIDATION', '规则正文必须是文本。')
+    input.body = body.body
+  }
+  if (has('categoryId') || (requireAll && body.categoryId === undefined)) {
+    if (body.categoryId !== null && typeof body.categoryId !== 'string') {
+      throw new HttpError('VALIDATION', '分类 ID 必须是文本或 null。')
+    }
+    input.categoryId = body.categoryId
+  }
+  if (has('tagIds') || (requireAll && body.tagIds === undefined)) {
+    if (!Array.isArray(body.tagIds)) throw new HttpError('VALIDATION', '标签 ID 列表必须是数组。')
+    input.tagIds = body.tagIds as string[]
+  }
+  return input
 }
 
 function decodePart(value: string): string {
@@ -131,32 +153,30 @@ export function matchRoute(method: string, pathname: string, prefix: string): Ro
   }
   if (method !== 'POST' && method !== 'PUT' && method !== 'PATCH') return null
   if (parts.length === 1 && parts[0] === 'rules' && method === 'POST') return { name: 'rule', id: '' }
-  if (parts.length === 2 && parts[0] === 'rules') {
-    if (method === 'PUT' || method === 'PATCH') return { name: 'rule', id: parts[1]! }
-    return null
-  }
+  if (parts.length === 2 && parts[0] === 'rules' && method === 'PUT') return { name: 'rule', id: parts[1]! }
   if (parts.length === 3 && parts[0] === 'rules') {
+    if (method !== 'POST') return null
     if (parts[2] === 'status') return { name: 'rule-status', id: parts[1]! }
     if (parts[2] === 'delete') return { name: 'rule-delete', id: parts[1]! }
     if (parts[2] === 'restore') return { name: 'rule-restore', id: parts[1]! }
+    return null
   }
-  if (parts.length === 5 && parts[0] === 'rules' && parts[2] === 'versions' && parts[4] === 'restore') {
+  if (method === 'POST' && parts.length === 5 && parts[0] === 'rules' && parts[2] === 'versions' && parts[4] === 'restore') {
     return { name: 'version-restore', id: parts[1]!, versionId: parts[3]! }
   }
   if (parts.length === 1 && parts[0] === 'categories' && method === 'POST') return { name: 'category-create' }
-  if (parts.length === 2 && parts[0] === 'categories') return { name: 'category-rename', id: parts[1]! }
-  if (parts.length === 3 && parts[0] === 'categories' && parts[2] === 'delete') return { name: 'category-delete', id: parts[1]! }
+  if (method === 'POST' && parts.length === 3 && parts[0] === 'categories' && parts[2] === 'rename') return { name: 'category-rename', id: parts[1]! }
+  if (method === 'POST' && parts.length === 3 && parts[0] === 'categories' && parts[2] === 'delete') return { name: 'category-delete', id: parts[1]! }
   if (parts.length === 1 && parts[0] === 'tags' && method === 'POST') return { name: 'tag-create' }
-  if (parts.length === 2 && parts[0] === 'tags') return { name: 'tag-rename', id: parts[1]! }
-  if (parts.length === 3 && parts[0] === 'tags' && parts[2] === 'delete') return { name: 'tag-delete', id: parts[1]! }
+  if (method === 'POST' && parts.length === 3 && parts[0] === 'tags' && parts[2] === 'rename') return { name: 'tag-rename', id: parts[1]! }
+  if (method === 'POST' && parts.length === 3 && parts[0] === 'tags' && parts[2] === 'delete') return { name: 'tag-delete', id: parts[1]! }
   if (parts.length === 3 && parts[0] === 'targets' && parts[2] === 'members' && method === 'POST') {
     return { name: 'member-add', targetId: parts[1]! }
   }
-  if (parts.length === 4 && parts[0] === 'targets' && parts[2] === 'members') {
-    if (method === 'PATCH' || method === 'PUT') return { name: 'member-toggle', targetId: parts[1]!, ruleId: parts[3]! }
-    if (method === 'POST') return { name: 'member-toggle', targetId: parts[1]!, ruleId: parts[3]! }
+  if (method === 'PATCH' && parts.length === 4 && parts[0] === 'targets' && parts[2] === 'members') {
+    return { name: 'member-toggle', targetId: parts[1]!, ruleId: parts[3]! }
   }
-  if (parts.length === 5 && parts[0] === 'targets' && parts[2] === 'members' && parts[4] === 'remove') {
+  if (method === 'POST' && parts.length === 5 && parts[0] === 'targets' && parts[2] === 'members' && parts[4] === 'remove') {
     return { name: 'member-remove', targetId: parts[1]!, ruleId: parts[3]! }
   }
   return null
@@ -231,10 +251,13 @@ export class RulekitApi {
     let result
     if (route.name === 'rule') {
       if (route.id === '') {
-        const status = typeof body.status === 'string' ? body.status as PersistedRuleStatus : undefined
-        result = await engine.createRule({ ...asRuleInput(body), ...(status === undefined ? {} : { status }) })
+        if (body.status !== undefined && body.status !== 'active' && body.status !== 'disabled' && body.status !== 'archived') {
+          throw new HttpError('VALIDATION', '规则状态无效。')
+        }
+        const status = body.status as PersistedRuleStatus | undefined
+        result = await engine.createRule({ ...asRuleInput(body, false), ...(status === undefined ? {} : { status }) })
       } else {
-        result = await engine.saveRule(route.id, asRuleInput(body), optionalRevision(body))
+        result = await engine.saveRule(route.id, asRuleInput(body, true), optionalRevision(body))
       }
     } else if (route.name === 'rule-status') {
       const status = typeof body.status === 'string' ? body.status as PersistedRuleStatus : '' as PersistedRuleStatus
@@ -259,10 +282,17 @@ export class RulekitApi {
       result = await engine.deleteTag(route.id)
     } else if (route.name === 'member-add') {
       if (typeof body.ruleId !== 'string' || body.ruleId === '') throw new HttpError('BAD_REQUEST', '缺少 ruleId。')
+      if (body.restore !== undefined && typeof body.restore !== 'boolean') throw new HttpError('BAD_REQUEST', 'restore 必须是布尔值。')
+      if (body.position !== undefined && (typeof body.position !== 'number' || !Number.isInteger(body.position) || body.position < 0)) {
+        throw new HttpError('BAD_REQUEST', 'position 必须是非负整数。')
+      }
       const target = (await this.options.listTargets()).find((item) => item.id === route.targetId)
       if (!target) throw new HttpError('NOT_FOUND', '目标不存在或当前不可见。')
       const writeEnabled = typeof body.writeEnabled === 'boolean' ? body.writeEnabled : true
-      result = await engine.addMember(target, body.ruleId, optionalTargetRevision(body), writeEnabled)
+      result = await engine.addMember(target, body.ruleId, optionalTargetRevision(body), writeEnabled, {
+        ...(body.restore === true ? { restore: true } : {}),
+        ...(body.position === undefined ? {} : { position: body.position as number }),
+      })
     } else if (route.name === 'member-toggle') {
       if (typeof body.writeEnabled !== 'boolean') throw new HttpError('BAD_REQUEST', 'writeEnabled 必须是布尔值。')
       result = await engine.toggleMember(route.targetId, route.ruleId, body.writeEnabled, optionalTargetRevision(body))

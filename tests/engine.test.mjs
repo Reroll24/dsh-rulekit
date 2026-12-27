@@ -258,3 +258,115 @@ test('taxonomy lifecycle updates current rules without deleting them and keeps h
   assert.equal(rule.versions.length, 1)
   assert.equal(store.listRules().length, 1)
 })
+
+test('preflight failure is recorded as the latest failed write without changing stored data', async () => {
+  const { store, port, engine } = setup()
+  await engine.createRule({ title: 'Guard', body: 'Before', categoryId: null, tagIds: [] })
+  let rule = await onlyRule(store)
+  await engine.addMember(globalView(), rule.id)
+  assert.equal(engine.buildState([]).lastWrite?.status, 'written')
+
+  port.put(GLOBAL_PATH, '<!-- dsh-rulekit:begin -->\nbroken')
+  rule = store.getRule(rule.id)
+  await assert.rejects(
+    () => engine.saveRule(rule.id, { title: 'Guard', body: 'After', categoryId: null, tagIds: [] }, rule.revision),
+    (error) => error.code === 'MARKER_INVALID',
+  )
+  assert.equal(store.getRule(rule.id).body, 'Before')
+  const failed = engine.buildState([]).lastWrite
+  assert.equal(failed?.status, 'failed')
+  assert.deepEqual(failed?.targetIds, ['global'])
+  assert.match(failed?.message ?? '', /标记/)
+})
+
+test('reconcile issues surface through lastWrite instead of leaving a stale success', async () => {
+  const { store, port, engine } = setup()
+  await engine.createRule({ title: 'Repair', body: 'Repair body', categoryId: null, tagIds: [] })
+  const rule = await onlyRule(store)
+  await engine.addMember(globalView(), rule.id)
+  assert.equal(engine.buildState([]).lastWrite?.status, 'written')
+
+  port.put(GLOBAL_PATH, '<!-- dsh-rulekit:begin -->\nbroken')
+  const result = await engine.reconcile([globalView()])
+  assert.deepEqual(result.repaired, [])
+  assert.equal(result.issues.length, 1)
+  assert.equal(result.issues[0].targetId, 'global')
+  const feedback = engine.buildState([]).lastWrite
+  assert.equal(feedback?.status, 'failed')
+  assert.deepEqual(feedback?.targetIds, ['global'])
+  assert.match(feedback?.message ?? '', /对账未完成/)
+})
+
+test('preview keeps the current file text when managed markers are malformed', async () => {
+  const { store, port, engine } = setup()
+  await engine.createRule({ title: 'Broken', body: 'Broken body', categoryId: null, tagIds: [] })
+  const rule = await onlyRule(store)
+  await engine.addMember(globalView(), rule.id)
+  const broken = '# Hand written\n<!-- dsh-rulekit:begin -->\nunterminated\n'
+  port.put(GLOBAL_PATH, broken)
+
+  const preview = await engine.preview(globalView())
+  assert.equal(preview.available, true)
+  assert.equal(preview.exists, true)
+  assert.equal(preview.currentText, broken)
+  assert.equal(preview.proposedText, broken)
+  assert.equal(preview.inSync, false)
+  assert.ok(preview.markerError)
+})
+
+test('undo of a removal restores the original slot and an inactive membership', async () => {
+  const { store, port, engine } = setup()
+  await engine.createRule({ title: 'Alpha', body: 'Alpha body', categoryId: null, tagIds: [] })
+  await engine.createRule({ title: 'Beta', body: 'Beta body', categoryId: null, tagIds: [] })
+  const alpha = store.listRules().find((item) => item.title === 'Alpha')
+  const beta = store.listRules().find((item) => item.title === 'Beta')
+  await engine.addMember(globalView(), alpha.id)
+  await engine.addMember(globalView(), beta.id)
+  assert.ok(port.textOf(GLOBAL_PATH).indexOf('Alpha body') < port.textOf(GLOBAL_PATH).indexOf('Beta body'))
+
+  await engine.removeMember('global', alpha.id)
+  assert.deepEqual(store.getTarget('global').members.map((item) => item.ruleId), [beta.id])
+  await engine.addMember(globalView(), alpha.id, undefined, true, { restore: true, position: 0 })
+  assert.deepEqual(store.getTarget('global').members.map((item) => item.ruleId), [alpha.id, beta.id])
+  assert.ok(port.textOf(GLOBAL_PATH).indexOf('Alpha body') < port.textOf(GLOBAL_PATH).indexOf('Beta body'))
+
+  await engine.setRuleStatus(alpha.id, 'disabled', store.getRule(alpha.id).revision)
+  await engine.removeMember('global', alpha.id)
+  await assert.rejects(
+    () => engine.addMember(globalView(), alpha.id),
+    (error) => error.code === 'CONFLICT',
+  )
+  await engine.addMember(globalView(), alpha.id, undefined, true, { restore: true, position: 0 })
+  assert.deepEqual(store.getTarget('global').members.map((item) => item.ruleId), [alpha.id, beta.id])
+  assert.equal(store.getTarget('global').members[0].writeEnabled, true)
+  assert.equal(store.getRule(alpha.id).status, 'disabled')
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Alpha body/)
+  assert.match(port.textOf(GLOBAL_PATH), /Beta body/)
+})
+
+test('backup failure rolls back durable changes and a target already written in the same save', async () => {
+  const { store, port, engine } = setup()
+  port.put(WS1_PATH, 'One\n')
+  port.put(WS2_PATH, 'Two\n')
+  await engine.createRule({ title: 'Atomic', body: 'Before', categoryId: null, tagIds: [] })
+  const rule = await onlyRule(store)
+  await engine.addMember(ws1(), rule.id)
+  await engine.addMember(ws2(), rule.id)
+  assert.match(port.textOf(WS1_PATH), /Before/)
+  assert.match(port.textOf(WS2_PATH), /Before/)
+
+  port.failBackupFor = 'ws2'
+  await assert.rejects(
+    () => engine.saveRule(rule.id, { title: 'Atomic', body: 'After', categoryId: null, tagIds: [] }, rule.revision),
+    (error) => error.code === 'WRITE_FAILED',
+  )
+  const current = store.getRule(rule.id)
+  assert.equal(current.body, 'Before')
+  assert.equal(current.revision, rule.revision)
+  assert.equal(current.versions.length, 1)
+  assert.match(port.textOf(WS1_PATH), /Before/)
+  assert.doesNotMatch(port.textOf(WS1_PATH), /After/)
+  assert.match(port.textOf(WS2_PATH), /Before/)
+  assert.doesNotMatch(port.textOf(WS2_PATH), /After/)
+  assert.equal(engine.buildState([]).lastWrite?.status, 'failed')
+})
