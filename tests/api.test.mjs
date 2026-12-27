@@ -73,20 +73,23 @@ test('matches every route used by the client and rejects wrong methods', () => {
     ['POST', '/rules/r1/versions/v1/restore', { name: 'version-restore', id: 'r1', versionId: 'v1' }],
     ['POST', '/categories', { name: 'category-create' }],
     ['POST', '/categories/c1/rename', { name: 'category-rename', id: 'c1' }],
+    ['POST', '/categories/c1', { name: 'category-rename', id: 'c1' }],
     ['POST', '/categories/c1/delete', { name: 'category-delete', id: 'c1' }],
     ['POST', '/tags', { name: 'tag-create' }],
     ['POST', '/tags/t1/rename', { name: 'tag-rename', id: 't1' }],
+    ['POST', '/tags/t1', { name: 'tag-rename', id: 't1' }],
     ['POST', '/tags/t1/delete', { name: 'tag-delete', id: 't1' }],
     ['POST', '/targets/global/members', { name: 'member-add', targetId: 'global' }],
     ['PATCH', '/targets/global/members/r1', { name: 'member-toggle', targetId: 'global', ruleId: 'r1' }],
     ['POST', '/targets/global/members/r1/remove', { name: 'member-remove', targetId: 'global', ruleId: 'r1' }],
+    ['PUT', '/targets/global/members/order', { name: 'member-reorder', targetId: 'global' }],
   ]
   for (const [method, path, expected] of cases) {
     assert.deepEqual(matchRoute(method, `${p}${path}`, p), expected, `${method} ${path}`)
   }
   const rejected = [
     ['PUT', '/rules/r1/delete'], ['PATCH', '/rules/r1/restore'], ['PUT', '/rules/r1/status'],
-    ['DELETE', '/rules/r1'], ['POST', '/rules/r1'], ['POST', '/categories/c1'], ['POST', '/tags/t1'],
+    ['DELETE', '/rules/r1'], ['POST', '/rules/r1'], ['POST', '/targets/global/members/order'],
     ['GET', '/categories/c1/rename'], ['POST', '/targets/global/members/r1'], ['PUT', '/targets/global/members/r1'],
   ]
   for (const [method, path] of rejected) {
@@ -103,12 +106,18 @@ test('category and tag rename work end to end over HTTP', async () => {
   response = await call(api, 'POST', `/categories/${category.id}/rename`, { name: ' Home ' })
   assert.equal(response.status, 200)
   assert.equal(response.json.state.categories[0].name, 'Home')
+  response = await call(api, 'POST', `/categories/${category.id}`, { name: 'Legacy path' })
+  assert.equal(response.status, 200)
+  assert.equal(response.json.state.categories[0].name, 'Legacy path')
 
   response = await call(api, 'POST', '/tags', { name: 'Focus' })
   const tag = response.json.state.tags[0]
   response = await call(api, 'POST', `/tags/${tag.id}/rename`, { name: ' Deep work ' })
   assert.equal(response.status, 200)
   assert.equal(response.json.state.tags[0].name, 'Deep work')
+  response = await call(api, 'POST', `/tags/${tag.id}`, { name: 'Legacy tag' })
+  assert.equal(response.status, 200)
+  assert.equal(response.json.state.tags[0].name, 'Legacy tag')
   response = await call(api, 'POST', `/tags/${tag.id}/delete`, {})
   assert.equal(response.status, 200)
   assert.deepEqual(response.json.state.tags, [])
@@ -207,4 +216,36 @@ test('HTTP undo restores a removed member in place, including an inactive rule',
   assert.deepEqual(response.json.state.targets[0].members.map((item) => item.ruleId), [alpha.id, beta.id])
   assert.equal(response.json.state.targets[0].members[0].writeEnabled, true)
   assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Alpha body/)
+})
+
+test('HTTP reorder rewrites the managed block in the new order and accepts a visible subset', async () => {
+  const { api, port } = setup()
+  const rules = []
+  for (const title of ['Alpha', 'Beta', 'Gamma']) {
+    const response = await call(api, 'POST', '/rules', { title, body: `${title} body` })
+    rules.push(response.json.state.rules.find((rule) => rule.title === title))
+  }
+  for (const rule of rules) {
+    const response = await call(api, 'POST', '/targets/global/members', { ruleId: rule.id })
+    assert.equal(response.status, 200)
+  }
+  const [alpha, beta, gamma] = rules
+  let response = await call(api, 'PUT', '/targets/global/members/order', { ruleIds: [gamma.id, alpha.id, beta.id] })
+  assert.equal(response.status, 200)
+  assert.equal(response.json.write.status, 'written')
+  assert.deepEqual(response.json.state.targets[0].members.map((item) => item.ruleId), [gamma.id, alpha.id, beta.id])
+  assert.ok(port.textOf(GLOBAL_PATH).indexOf('Gamma body') < port.textOf(GLOBAL_PATH).indexOf('Alpha body'))
+  assert.ok(port.textOf(GLOBAL_PATH).indexOf('Alpha body') < port.textOf(GLOBAL_PATH).indexOf('Beta body'))
+
+  // A subset only reshuffles the slots those members already occupy; Gamma stays first.
+  response = await call(api, 'PUT', '/targets/global/members/order', { ruleIds: [beta.id, alpha.id] })
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.json.state.targets[0].members.map((item) => item.ruleId), [gamma.id, beta.id, alpha.id])
+
+  response = await call(api, 'PUT', '/targets/global/members/order', { ruleIds: [alpha.id, alpha.id, beta.id] })
+  assert.equal(response.status, 422)
+  response = await call(api, 'PUT', '/targets/global/members/order', { ruleIds: ['missing'] })
+  assert.equal(response.status, 422)
+  response = await call(api, 'POST', '/targets/global/members/order', { ruleIds: [alpha.id, beta.id] })
+  assert.equal(response.status, 404)
 })

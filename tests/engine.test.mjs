@@ -62,7 +62,7 @@ test('creates a shared rule, writes only its manifest, and keeps outside text', 
   assert.equal((await onlyRule(store)).versions.length, 1)
 })
 
-test('explicit saves create versions; no-op saves do not; restore appends a new version', async () => {
+test('explicit saves create versions; no-op saves do not; restoring an existing version promotes it', async () => {
   const { store, port, engine, advance } = setup()
   await engine.createRule({ title: 'V1', body: 'Body one', categoryId: null, tagIds: [] })
   const original = await onlyRule(store)
@@ -87,11 +87,81 @@ test('explicit saves create versions; no-op saves do not; restore appends a new 
   current = await onlyRule(store)
   assert.equal(current.title, 'V1')
   assert.equal(current.body, 'Body one')
-  assert.equal(current.versions.length, 4)
+  assert.equal(current.versions.length, 3)
+  assert.equal(current.versions.at(-1).id, original.versions[0].id)
+  assert.equal(current.versions.at(-1).seq, 4)
   assert.equal(current.versions.at(-1).reason, 'restore')
-  assert.equal(current.versions.at(-1).restoredFromVersionId, original.versions[0].id)
+  assert.equal(current.versions.at(-1).createdAt, new Date(Date.UTC(2026, 0, 1, 8, 0, 2)).toISOString())
+  assert.equal(current.versions.at(-1).restoredFromVersionId, undefined)
+  assert.equal(new Set(current.versions.map((version) => version.body)).size, 3)
   assert.match(port.textOf(GLOBAL_PATH), /Body one/)
   assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Body three/)
+
+  const again = await engine.restoreVersion(current.id, current.versions.at(-1).id)
+  assert.equal(again.write.status, 'unchanged')
+  assert.equal(store.getRule(current.id).versions.length, 3)
+})
+
+test('saving content equal to an older version promotes that entry instead of duplicating it', async () => {
+  const { store, port, engine, advance } = setup()
+  await engine.createRule({ title: 'Alpha', body: 'Body one', categoryId: null, tagIds: [] })
+  let rule = await onlyRule(store)
+  const first = rule.versions[0]
+  await engine.addMember(globalView(), rule.id)
+  advance(60_000)
+  await engine.saveRule(rule.id, { title: 'Beta', body: 'Body two', categoryId: null, tagIds: [] }, rule.revision)
+  rule = store.getRule(rule.id)
+  const second = rule.versions.find((version) => version.body === 'Body two')
+  assert.equal(rule.versions.length, 2)
+  assert.match(port.textOf(GLOBAL_PATH), /Body two/)
+
+  advance(60_000)
+  await engine.saveRule(rule.id, { title: 'Alpha', body: 'Body one', categoryId: null, tagIds: [] }, rule.revision)
+  rule = store.getRule(rule.id)
+  assert.equal(rule.body, 'Body one')
+  assert.equal(rule.versions.length, 2)
+  assert.equal(new Set(rule.versions.map((version) => version.body)).size, 2)
+  assert.equal(rule.versions.at(-1).id, first.id)
+  assert.equal(rule.versions.at(-1).seq, 3)
+  assert.equal(rule.versions.at(-1).reason, 'save')
+  assert.equal(rule.versions.at(-1).createdAt, new Date(Date.UTC(2026, 0, 1, 8, 2, 0)).toISOString())
+  assert.equal(rule.versions[0].id, second.id)
+  assert.match(port.textOf(GLOBAL_PATH), /Body one/)
+  assert.doesNotMatch(port.textOf(GLOBAL_PATH), /Body two/)
+
+  const noOp = await engine.saveRule(rule.id, { title: 'Alpha', body: 'Body one', categoryId: null, tagIds: [] }, rule.revision)
+  assert.equal(noOp.write.status, 'unchanged')
+  assert.equal(store.getRule(rule.id).versions.length, 2)
+
+  advance(60_000)
+  await engine.restoreVersion(rule.id, second.id)
+  rule = store.getRule(rule.id)
+  assert.equal(rule.body, 'Body two')
+  assert.equal(rule.versions.length, 2)
+  assert.equal(rule.versions.at(-1).id, second.id)
+  assert.equal(rule.versions.at(-1).seq, 4)
+  assert.equal(rule.versions.at(-1).reason, 'restore')
+  assert.match(port.textOf(GLOBAL_PATH), /Body two/)
+})
+
+test('reconcile collapses duplicate historical snapshots left by older builds', async () => {
+  const { store, engine, advance } = setup()
+  await engine.createRule({ title: 'Alpha', body: 'Body one', categoryId: null, tagIds: [] })
+  let rule = await onlyRule(store)
+  advance(60_000)
+  await engine.saveRule(rule.id, { title: 'Beta', body: 'Body two', categoryId: null, tagIds: [] }, rule.revision)
+  rule = store.getRule(rule.id)
+  const duplicate = { ...rule.versions[0], id: 'legacy-duplicate', seq: 3, createdAt: new Date().toISOString(), reason: 'restore' }
+  await store.putRule({ ...rule, versions: [...rule.versions, duplicate] })
+  assert.equal(store.getRule(rule.id).versions.length, 3)
+
+  const result = await engine.reconcile([])
+  assert.deepEqual(result.issues, [])
+  const compacted = store.getRule(rule.id)
+  assert.equal(compacted.versions.length, 2)
+  assert.equal(compacted.versions.some((version) => version.id === rule.versions[0].id), false)
+  assert.equal(compacted.versions.at(-1).id, 'legacy-duplicate')
+  assert.deepEqual(new Set(compacted.versions.map((version) => version.body)), new Set(['Body one', 'Body two']))
 })
 
 test('toggle pauses membership, remove returns it, and removal can undo back to paused', async () => {
@@ -152,8 +222,8 @@ test('archive, disable, delete and restore preserve membership and write eligibi
   rule = await onlyRule(store)
   assert.equal(rule.status, 'active')
   assert.equal(rule.statusBeforeDelete, null)
-  assert.equal(rule.versions.length, 2)
-  assert.equal(rule.versions.at(-1).reason, 'restore')
+  assert.equal(rule.versions.length, 1)
+  assert.equal(rule.versions[0].reason, 'create')
   assert.match(port.textOf(GLOBAL_PATH), /Lifecycle body/)
 })
 
@@ -369,4 +439,25 @@ test('backup failure rolls back durable changes and a target already written in 
   assert.match(port.textOf(WS2_PATH), /Before/)
   assert.doesNotMatch(port.textOf(WS2_PATH), /After/)
   assert.equal(engine.buildState([]).lastWrite?.status, 'failed')
+})
+
+test('reorder accepts a visible subset and preserves shadowed members and block order', async () => {
+  const { store, port, engine } = setup()
+  for (const title of ['Alpha', 'Beta', 'Gamma']) {
+    await engine.createRule({ title, body: `${title} body`, categoryId: null, tagIds: [] })
+  }
+  const byTitle = (title) => store.listRules().find((rule) => rule.title === title)
+  for (const title of ['Alpha', 'Beta', 'Gamma']) await engine.addMember(ws1(), byTitle(title).id)
+  await engine.addMember(globalView(), byTitle('Beta').id)
+  assert.deepEqual(store.getTarget('ws1').members.map((item) => item.ruleId), [byTitle('Alpha').id, byTitle('Beta').id, byTitle('Gamma').id])
+
+  await engine.reorderMembers('ws1', [byTitle('Gamma').id, byTitle('Alpha').id])
+  assert.deepEqual(store.getTarget('ws1').members.map((item) => item.ruleId), [byTitle('Gamma').id, byTitle('Beta').id, byTitle('Alpha').id])
+  assert.ok(port.textOf(WS1_PATH).indexOf('Gamma body') < port.textOf(WS1_PATH).indexOf('Alpha body'))
+  assert.doesNotMatch(port.textOf(WS1_PATH), /Beta body/)
+  assert.match(port.textOf(GLOBAL_PATH), /Beta body/)
+
+  const noOp = await engine.reorderMembers('ws1', [byTitle('Gamma').id, byTitle('Alpha').id])
+  assert.equal(noOp.write.status, 'unchanged')
+  await assert.rejects(() => engine.reorderMembers('ws1', ['missing']), (error) => error.code === 'VALIDATION')
 })
