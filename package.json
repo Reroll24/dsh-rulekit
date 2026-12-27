@@ -29,7 +29,7 @@
     "build": "tsc -p tsconfig.json && node scripts/build-client.mjs",
     "prepare": "pnpm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
-    "test": "pnpm run typecheck && pnpm run build && node --test tests"
+    "test": "pnpm run typecheck && pnpm run build && node --test"
   },
   "dependencies": {
     "zod": "^4.6.6"
