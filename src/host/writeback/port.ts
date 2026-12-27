@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DomainError, errorText } from '../../shared/errors.ts'
 import type { TargetRecord } from '../../shared/types.ts'
 
@@ -27,8 +27,14 @@ export interface DshFsLike {
     content: string,
     expected?: { kind: 'createIfAbsent' } | { kind: 'replaceIfVersion'; version: string },
     signal?: AbortSignal,
+    sandboxPolicy?: { mode: 'danger-full-access'; workspaceRoot: string },
   ): Promise<{ version: string; operation: 'create' | 'update' }>
-  deleteFile(target: { targetKey: string; displayPath: string }, expected?: { version: string }): Promise<unknown>
+  deleteFile(
+    target: { targetKey: string; displayPath: string },
+    expected?: { version: string },
+    signal?: AbortSignal,
+    sandboxPolicy?: { mode: 'danger-full-access'; workspaceRoot: string },
+  ): Promise<unknown>
 }
 
 export class BackupManager {
@@ -100,7 +106,10 @@ export class DshWritebackPort implements WritebackPort {
       const intent = expected.exists && expected.version !== null
         ? { kind: 'replaceIfVersion' as const, version: expected.version }
         : { kind: 'createIfAbsent' as const }
-      const outcome = await this.fs.writeText(resolved, nextText, intent)
+      // DSH's default fs provider is session-sandboxed. This is a trusted host
+      // write explicitly requested by a panel action, so it opts out per call.
+      const policy = { mode: 'danger-full-access' as const, workspaceRoot: target.workspacePath ?? dirname(target.path) }
+      const outcome = await this.fs.writeText(resolved, nextText, intent, undefined, policy)
       return { exists: true, version: outcome.version, text: nextText }
     } catch (error) {
       if (fsErrorCode(error) === 'FS_STALE_VERSION' || fsErrorCode(error) === 'FS_NOT_OBSERVED') {
@@ -113,7 +122,8 @@ export class DshWritebackPort implements WritebackPort {
   async remove(target: TargetRecord, current: FileSnapshot): Promise<void> {
     try {
       const resolved = await this.fs.resolve(target.path)
-      await this.fs.deleteFile(resolved, current.version === null ? undefined : { version: current.version })
+      const policy = { mode: 'danger-full-access' as const, workspaceRoot: target.workspacePath ?? dirname(target.path) }
+      await this.fs.deleteFile(resolved, current.version === null ? undefined : { version: current.version }, undefined, policy)
     } catch (error) {
       throw new DomainError('WRITE_FAILED', `撤销新建目标文件失败：${target.path}（${errorText(error)}）`)
     }

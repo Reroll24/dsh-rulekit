@@ -72,6 +72,7 @@ test('matches the host API routes deterministically', () => {
   assert.deepEqual(matchRoute('POST', `${API_PREFIX}/targets/ws1/members`, API_PREFIX), { name: 'member-add', targetId: 'ws1' })
   assert.deepEqual(matchRoute('PATCH', `${API_PREFIX}/targets/ws1/members/r1`, API_PREFIX), { name: 'member-toggle', targetId: 'ws1', ruleId: 'r1' })
   assert.deepEqual(matchRoute('POST', `${API_PREFIX}/targets/ws1/members/r1/remove`, API_PREFIX), { name: 'member-remove', targetId: 'ws1', ruleId: 'r1' })
+  assert.deepEqual(matchRoute('GET', `${API_PREFIX}/targets/ws1/preview`, API_PREFIX), { name: 'target-preview', targetId: 'ws1' })
   assert.deepEqual(matchRoute('POST', `${API_PREFIX}/rules/r1/versions/v1/restore`, API_PREFIX), { name: 'version-restore', id: 'r1', versionId: 'v1' })
   assert.equal(matchRoute('GET', '/other/state', API_PREFIX), null)
 })
