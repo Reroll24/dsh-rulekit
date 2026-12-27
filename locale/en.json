@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Rulekit",
+    "description": "Shared rule library and AGENTS.md workbench: keep each rule once, organize it by category and tags, and compose it per global or workspace target with safe managed-block writeback, backups, and per-rule version history."
+  }
+}
