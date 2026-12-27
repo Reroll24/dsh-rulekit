@@ -6,7 +6,7 @@ import type { TranslationKey } from './i18n.ts'
 type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string
 
 export function Portal({ children }: { children: ReactNode }): ReactNode {
-  return createPortal(children, document.body)
+  return createPortal(<div className="dsh-rk-portal">{children}</div>, document.body)
 }
 
 export function RulekitIcon({ size = 20, active = false }: { size?: number; active?: boolean }): ReactNode {

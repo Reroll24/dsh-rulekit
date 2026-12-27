@@ -124,7 +124,7 @@ export function matchRoute(method: string, pathname: string, prefix: string): Ro
   if (method === 'GET') {
     if (rest === 'state') return { name: 'state' }
     if (parts.length === 2 && parts[0] === 'rules') return { name: 'rule', id: parts[1]! }
-    if (parts.length === 4 && parts[0] === 'targets' && parts[2] === 'preview') {
+    if (parts.length === 3 && parts[0] === 'targets' && parts[2] === 'preview') {
       return { name: 'target-preview', targetId: parts[1]! }
     }
     return null
