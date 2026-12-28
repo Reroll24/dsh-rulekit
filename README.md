@@ -41,10 +41,11 @@ pnpm test
 
 许可采用分层方式：
 
-- 来自上游的 MIT 代码与声明保持 MIT，并原样保留；
-- 本项目原创的新增代码、文档与设计采用 MITNC-1.0（MIT + NO CLAUDE 冻结版）。
+- 来自上游 `dsh-rules-commands` 的 MIT 代码与声明保持 MIT，原文见 [LICENSE-MIT](LICENSE-MIT)；
+- 本项目原创的新增代码、文档与设计采用 [LICENSE-MITNC-1.0](LICENSE-MITNC-1.0)（MIT + NO CLAUDE 冻结版）；
+- 上游来源、版本、改写文件与许可文本来源见 [NOTICE](NOTICE)。
 
-因此本项目整体属于 **source-available**，并非 OSI 认可的开源项目。完整许可文本与声明尚未随仓库提供，计划在首次正式发布前补齐。
+因此本项目整体属于 **source-available**，并非 OSI 认可的开源项目。`package.json` 的 `license` 字段按 npm 的自定义许可写法指向 `LICENSE-MITNC-1.0`；包内来自上游的 MIT 部分仍按 MIT 授权。
 
 ## 文档
 

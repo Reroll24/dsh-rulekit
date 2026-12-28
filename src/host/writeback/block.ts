@@ -1,3 +1,9 @@
+/*
+ * Portions adapted from dsh-rules-commands 0.3.0
+ * (commit 6947e5cda474c4af8d05ae62c07a206397a3e74f),
+ * Copyright (c) 2026 dsh-rules-commands contributors.
+ * Those portions remain under the MIT License; see LICENSE-MIT.
+ */
 import { BEGIN_MARKER, BLOCK_NOTICE, EMPTY_BLOCK_NOTICE, END_MARKER } from '../../shared/constants.ts'
 import { DomainError } from '../../shared/errors.ts'
 import type { RuleRecord } from '../../shared/types.ts'
