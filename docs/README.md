@@ -4,7 +4,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | 分支模型、提交规范、Issue 与 Pull Request 流程 |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 产品边界、参考与复用原则、当前待定的架构问题 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 开发环境、构建与测试命令、分支模型、提交规范、Issue 与 Pull Request 流程 |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | 第一版工作台的运行形态、数据与版本模型、写回协议、源码结构与验证状态 |
 
-> 当前处于早期设计阶段，部分内容标记为“待定”。请以已合并到 `main` 的内容为准。
+> 当前第一版工作台已实现，仍处于开发试用阶段。文档与 `main` 同步更新，具体行为以仓库代码与测试为准。
