@@ -81,6 +81,17 @@ function optionalTargetRevision(body: JsonObject): number | undefined {
   return body.expectedTargetRevision
 }
 
+function requireExpectedVersion(body: JsonObject): string | null {
+  if (!Object.prototype.hasOwnProperty.call(body, 'expectedVersion')) {
+    throw new HttpError('BAD_REQUEST', '缺少 expectedVersion。')
+  }
+  const value = body.expectedVersion
+  if (value !== null && typeof value !== 'string') {
+    throw new HttpError('BAD_REQUEST', 'expectedVersion 必须是文本或 null。')
+  }
+  return value
+}
+
 /**
  * `requireAll` is used for updates: every editable field must be present.
  * A field that is present with the wrong type is always rejected instead of
@@ -136,6 +147,10 @@ export type RouteMatch =
   | { name: 'member-remove'; targetId: string; ruleId: string }
   | { name: 'member-reorder'; targetId: string }
   | { name: 'target-preview'; targetId: string }
+  | { name: 'agents-document'; targetId: string }
+  | { name: 'agents-save'; targetId: string }
+  | { name: 'agents-parse'; targetId: string }
+  | { name: 'agents-copy'; targetId: string }
 
 export function matchRoute(method: string, pathname: string, prefix: string): RouteMatch | null {
   if (!pathname.startsWith(prefix)) return null
@@ -149,6 +164,9 @@ export function matchRoute(method: string, pathname: string, prefix: string): Ro
     if (parts.length === 2 && parts[0] === 'rules') return { name: 'rule', id: parts[1]! }
     if (parts.length === 3 && parts[0] === 'targets' && parts[2] === 'preview') {
       return { name: 'target-preview', targetId: parts[1]! }
+    }
+    if (parts.length === 3 && parts[0] === 'targets' && parts[2] === 'agents') {
+      return { name: 'agents-document', targetId: parts[1]! }
     }
     return null
   }
@@ -189,6 +207,15 @@ export function matchRoute(method: string, pathname: string, prefix: string): Ro
   if (method === 'POST' && parts.length === 5 && parts[0] === 'targets' && parts[2] === 'members' && parts[4] === 'remove') {
     return { name: 'member-remove', targetId: parts[1]!, ruleId: parts[3]! }
   }
+  if ((method === 'POST' || method === 'PUT') && parts.length === 3 && parts[0] === 'targets' && parts[2] === 'agents') {
+    return { name: 'agents-save', targetId: parts[1]! }
+  }
+  if (method === 'POST' && parts.length === 4 && parts[0] === 'targets' && parts[2] === 'agents' && parts[3] === 'parse') {
+    return { name: 'agents-parse', targetId: parts[1]! }
+  }
+  if (method === 'POST' && parts.length === 4 && parts[0] === 'targets' && parts[2] === 'agents' && parts[3] === 'copy-rules') {
+    return { name: 'agents-copy', targetId: parts[1]! }
+  }
   return null
 }
 
@@ -209,6 +236,12 @@ export class RulekitApi {
   async buildState(): Promise<AppState> {
     const targets = await this.options.listTargets()
     return this.options.engine.buildState(targets)
+  }
+
+  private async findTarget(targetId: string): Promise<TargetView> {
+    const target = (await this.options.listTargets()).find((item) => item.id === targetId)
+    if (!target) throw new HttpError('NOT_FOUND', '目标不存在或当前不可见。')
+    return target
   }
 
   async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -248,9 +281,13 @@ export class RulekitApi {
       return
     }
     if (route.name === 'target-preview') {
-      const target = (await this.options.listTargets()).find((item) => item.id === route.targetId)
-      if (!target) throw new HttpError('NOT_FOUND', '目标不存在或当前不可见。')
+      const target = await this.findTarget(route.targetId)
       sendJson(res, 200, { ok: true, preview: await engine.preview(target) } satisfies ApiSuccess)
+      return
+    }
+    if (route.name === 'agents-document') {
+      const target = await this.findTarget(route.targetId)
+      sendJson(res, 200, { ok: true, document: await engine.readAgentsDocument(target) } satisfies ApiSuccess)
       return
     }
     throw new HttpError('NOT_FOUND', '接口不存在。')
@@ -259,6 +296,52 @@ export class RulekitApi {
   private async handleMutation(route: RouteMatch, body: JsonObject, res: ServerResponse): Promise<void> {
     const { engine } = this.options
     let result
+    if (route.name === 'agents-save') {
+      if (typeof body.text !== 'string') throw new HttpError('VALIDATION', 'AGENTS.md 内容必须是文本。')
+      if (body.confirmBlockChange !== undefined && typeof body.confirmBlockChange !== 'boolean') {
+        throw new HttpError('BAD_REQUEST', 'confirmBlockChange 必须是布尔值。')
+      }
+      const target = await this.findTarget(route.targetId)
+      const saved = await engine.saveAgentsDocument(target, {
+        text: body.text,
+        expectedVersion: requireExpectedVersion(body),
+        ...(body.confirmBlockChange === true ? { confirmBlockChange: true } : {}),
+      })
+      sendJson(res, 200, {
+        ok: true,
+        message: saved.message,
+        write: saved.write,
+        document: saved.document,
+      } satisfies ApiSuccess)
+      return
+    }
+    if (route.name === 'agents-parse') {
+      const target = await this.findTarget(route.targetId)
+      const parsed = await engine.parseAgentsDocument(target, requireExpectedVersion(body))
+      sendJson(res, 200, { ok: true, document: parsed.document, parse: parsed.parse } satisfies ApiSuccess)
+      return
+    }
+    if (route.name === 'agents-copy') {
+      const target = await this.findTarget(route.targetId)
+      const copied = await engine.copyAgentsRules(target, requireExpectedVersion(body), body.cards)
+      let state: AppState | undefined
+      try {
+        state = await this.buildState()
+      } catch {
+        state = undefined
+      }
+      sendJson(res, 200, {
+        ok: true,
+        message: copied.message,
+        write: copied.write,
+        createdCount: copied.createdCount,
+        skippedCount: copied.skippedCount,
+        skippedTitles: copied.skippedTitles,
+        ruleIds: copied.ruleIds,
+        ...(state === undefined ? {} : { state }),
+      } satisfies ApiSuccess)
+      return
+    }
     if (route.name === 'rule') {
       if (route.id === '') {
         if (body.status !== undefined && body.status !== 'active' && body.status !== 'disabled' && body.status !== 'archived') {
@@ -296,8 +379,7 @@ export class RulekitApi {
       if (body.position !== undefined && (typeof body.position !== 'number' || !Number.isInteger(body.position) || body.position < 0)) {
         throw new HttpError('BAD_REQUEST', 'position 必须是非负整数。')
       }
-      const target = (await this.options.listTargets()).find((item) => item.id === route.targetId)
-      if (!target) throw new HttpError('NOT_FOUND', '目标不存在或当前不可见。')
+      const target = await this.findTarget(route.targetId)
       const writeEnabled = typeof body.writeEnabled === 'boolean' ? body.writeEnabled : true
       result = await engine.addMember(target, body.ruleId, optionalTargetRevision(body), writeEnabled, {
         ...(body.restore === true ? { restore: true } : {}),

@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { DEFAULT_BACKUP_KEEP } from '../../shared/constants.ts'
 import { DomainError, errorText } from '../../shared/errors.ts'
 import type {
+  AgentsCopyCard,
+  AgentsCopyOutcome,
+  AgentsDocument,
+  AgentsParseResult,
   AppState,
   CategoryRecord,
   CreateRuleInput,
@@ -19,6 +23,13 @@ import type {
 import type { RulekitStore } from '../store/store.ts'
 import { mergeManagedBlock, renderManagedBlock } from '../writeback/block.ts'
 import type { FileSnapshot, WritebackPort } from '../writeback/port.ts'
+import {
+  agentsStyleOf,
+  parseAgentsText,
+  serializeAgentsText,
+  toAgentsDocument,
+  wouldModifyManagedBlock,
+} from './agents.ts'
 import { keyCase } from './paths.ts'
 import {
   candidateRuleIds,
@@ -50,6 +61,12 @@ export interface RulekitEngineOptions {
 export interface MutationOutcome {
   message: string
   write: WriteFeedback
+}
+
+export interface AgentsSaveOutcome {
+  message: string
+  write: WriteFeedback
+  document: AgentsDocument
 }
 
 type RuleMutation = { table: 'rules'; id: string; value: RuleRecord | null }
@@ -749,6 +766,186 @@ export class RulekitEngine {
         markerError: error instanceof DomainError ? error.message : errorText(error),
       }
     }
+  }
+
+  private targetRecordFor(target: TargetView): TargetRecord {
+    if (!target.available) {
+      throw new DomainError('TARGET_UNAVAILABLE', target.unavailableReason || '目标当前不可用。')
+    }
+    return this.storedTargetRecord(target, this.store.getTarget(target.id))
+  }
+
+  async readAgentsDocument(target: TargetView): Promise<AgentsDocument> {
+    return this.exclusive(async () => {
+      const record = this.targetRecordFor(target)
+      const snapshot = await this.port.preflight(record)
+      return toAgentsDocument(target.id, target.path, snapshot)
+    })
+  }
+
+  async saveAgentsDocument(
+    target: TargetView,
+    input: { text: string; expectedVersion: string | null; confirmBlockChange?: boolean },
+  ): Promise<AgentsSaveOutcome> {
+    if (typeof input.text !== 'string') throw new DomainError('VALIDATION', 'AGENTS.md 内容必须是文本。')
+    if (input.expectedVersion !== null && typeof input.expectedVersion !== 'string') {
+      throw new DomainError('BAD_REQUEST', 'expectedVersion 必须是文本或 null。')
+    }
+    return this.exclusive(async () => {
+      const record = this.targetRecordFor(target)
+      const snapshot = await this.port.preflight(record)
+      if (snapshot.version !== input.expectedVersion) {
+        throw new DomainError('WRITE_CONFLICT', 'AGENTS.md 已被其他程序修改，未覆盖当前文件。请重新载入后再保存。')
+      }
+      const oldRaw = snapshot.text ?? ''
+      const style = snapshot.exists ? agentsStyleOf(oldRaw) : { bom: false, eol: 'lf' as const }
+      const nextText = serializeAgentsText(input.text, style)
+      const changed = snapshot.exists ? nextText !== oldRaw : nextText !== ''
+      if (!changed) {
+        return {
+          message: '没有实际修改，未写入 AGENTS.md。',
+          write: { status: 'unchanged', at: this.iso() },
+          document: toAgentsDocument(target.id, target.path, snapshot),
+        }
+      }
+      if (input.confirmBlockChange !== true && wouldModifyManagedBlock(oldRaw, nextText)) {
+        throw new DomainError(
+          'BLOCK_CONFIRM_REQUIRED',
+          '保存会改动 dsh-rulekit 托管区块或其标记。确认后仍会保存；下次规则写回可能覆盖手工改动的托管区块内容。',
+        )
+      }
+      if (snapshot.exists) await this.port.backup(record, snapshot)
+      const written = await this.port.write(record, nextText, snapshot)
+      const message = snapshot.exists ? '已保存 AGENTS.md，原文已备份。' : '已新建 AGENTS.md。'
+      return {
+        message,
+        write: { status: 'written', at: this.iso(), message, targetIds: [target.id] },
+        document: toAgentsDocument(target.id, target.path, written),
+      }
+    })
+  }
+
+  async parseAgentsDocument(
+    target: TargetView,
+    expectedVersion: string | null,
+  ): Promise<{ document: AgentsDocument; parse: AgentsParseResult }> {
+    if (expectedVersion !== null && typeof expectedVersion !== 'string') {
+      throw new DomainError('BAD_REQUEST', 'expectedVersion 必须是文本或 null。')
+    }
+    return this.exclusive(async () => {
+      const record = this.targetRecordFor(target)
+      const snapshot = await this.port.preflight(record)
+      if (snapshot.version !== expectedVersion) {
+        throw new DomainError('WRITE_CONFLICT', 'AGENTS.md 已被其他程序修改，请重新载入或重新拆解。')
+      }
+      const document = toAgentsDocument(target.id, target.path, snapshot)
+      const parse = parseAgentsText(document.text)
+      return { document, parse }
+    })
+  }
+
+  async copyAgentsRules(
+    target: TargetView,
+    expectedVersion: string | null,
+    rawCards: unknown,
+  ): Promise<AgentsCopyOutcome> {
+    if (expectedVersion !== null && typeof expectedVersion !== 'string') {
+      throw new DomainError('BAD_REQUEST', 'expectedVersion 必须是文本或 null。')
+    }
+    if (!Array.isArray(rawCards) || rawCards.length === 0) {
+      throw new DomainError('VALIDATION', '没有可复制的规则。')
+    }
+    return this.exclusive(async () => {
+      const record = this.targetRecordFor(target)
+      const snapshot = await this.port.preflight(record)
+      if (snapshot.version !== expectedVersion) {
+        throw new DomainError('WRITE_CONFLICT', 'AGENTS.md 已被其他程序修改，请重新载入或重新拆解后再复制。')
+      }
+      const before = this.loadMaps()
+      const categories = [...before.categories.values()]
+      const tags = [...before.tags.values()]
+      const seen = new Set([...before.rules.values()].map((rule) => `${rule.title}\u0000${rule.body}`))
+      const accepted: RuleInput[] = []
+      const skippedTitles: string[] = []
+      for (let index = 0; index < rawCards.length; index += 1) {
+        const raw = rawCards[index]
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          throw new DomainError('VALIDATION', `第 ${index + 1} 张卡片格式无效。`)
+        }
+        const card = raw as Partial<AgentsCopyCard>
+        let normalized: RuleInput
+        try {
+          normalized = normalizeRuleInput({
+            title: card.title,
+            body: card.body,
+            categoryId: card.categoryId ?? null,
+            tagIds: card.tagIds ?? [],
+          }, categories, tags)
+        } catch (error) {
+          if (error instanceof DomainError) {
+            throw new DomainError(error.code, `第 ${index + 1} 张卡片：${error.message}`)
+          }
+          throw error
+        }
+        const key = `${normalized.title}\u0000${normalized.body}`
+        if (seen.has(key)) {
+          skippedTitles.push(normalized.title)
+          continue
+        }
+        seen.add(key)
+        accepted.push(normalized)
+      }
+      if (accepted.length === 0) {
+        const skippedCount = skippedTitles.length
+        return {
+          message: `未复制新规则：${skippedCount} 条内容与规则库已有规则相同。`,
+          write: { status: 'unchanged', at: this.iso() },
+          createdCount: 0,
+          skippedCount,
+          skippedTitles,
+          ruleIds: [],
+        }
+      }
+      const nowMs = this.now()
+      const now = this.iso(nowMs)
+      const mutations: RuleMutation[] = []
+      const ruleIds: string[] = []
+      for (const normalized of accepted) {
+        const id = this.newId()
+        const rule: RuleRecord = {
+          id,
+          ...normalized,
+          tagIds: [...normalized.tagIds],
+          status: 'active',
+          statusBeforeDelete: null,
+          createdAt: now,
+          updatedAt: now,
+          revision: 1,
+          versions: [{
+            id: this.newId(),
+            seq: 1,
+            createdAt: now,
+            reason: 'create',
+            ...normalized,
+            tagIds: [...normalized.tagIds],
+          }],
+        }
+        ruleIds.push(id)
+        mutations.push({ table: 'rules', id, value: rule })
+      }
+      const skippedCount = skippedTitles.length
+      const skippedNote = skippedCount > 0 ? `（跳过 ${skippedCount} 条重复）` : ''
+      const message = `已复制 ${accepted.length} 条规则到规则库${skippedNote}，原 AGENTS.md 未改动。`
+      const outcome = await this.commit(mutations, message)
+      return {
+        message: outcome.message,
+        write: outcome.write,
+        createdCount: accepted.length,
+        skippedCount,
+        skippedTitles,
+        ruleIds,
+      }
+    })
   }
 
   /**

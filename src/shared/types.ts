@@ -133,6 +133,63 @@ export interface TargetPreview {
   markerError?: string
 }
 
+export type AgentsEol = 'lf' | 'crlf'
+
+export interface AgentsDocument {
+  targetId: string
+  path: string
+  exists: boolean
+  version: string | null
+  /** Editable text: BOM removed, line endings normalized to LF. */
+  text: string
+  bom: boolean
+  eol: AgentsEol
+  markerError?: string
+}
+
+export interface AgentsCandidate {
+  title: string
+  body: string
+  sourceStart: number
+  sourceEnd: number
+  lineStart: number
+  lineEnd: number
+}
+
+export type AgentsUncoveredReason = 'preamble' | 'loose' | 'oversized'
+
+export interface AgentsUncovered {
+  text: string
+  sourceStart: number
+  sourceEnd: number
+  lineStart: number
+  lineEnd: number
+  reason: AgentsUncoveredReason
+}
+
+export interface AgentsParseResult {
+  candidates: AgentsCandidate[]
+  uncovered: AgentsUncovered[]
+  managedBlockFound: boolean
+  empty: boolean
+}
+
+export interface AgentsCopyCard {
+  title: string
+  body: string
+  categoryId: string | null
+  tagIds: string[]
+}
+
+export interface AgentsCopyOutcome {
+  message: string
+  write: WriteFeedback
+  createdCount: number
+  skippedCount: number
+  skippedTitles: string[]
+  ruleIds: string[]
+}
+
 export interface TargetMutationInput {
   targetId: string
   ruleId: string

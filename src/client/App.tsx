@@ -332,6 +332,8 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
               onRetry={() => retryRef.current?.()}
               actions={firstPageActions}
               onOpenRule={openInLibrary}
+              onRefresh={() => { void refreshState(false) }}
+              onState={(next) => setState(next)}
             />
           </div>
           <div className="dsh-rk-view" hidden={page !== 'library'}>
