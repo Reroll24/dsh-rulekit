@@ -1,0 +1,20 @@
+dsh-rulekit
+Copyright (c) 2026 dsh-rulekit contributors
+
+dsh-rulekit contains portions adapted from dsh-rules-commands:
+
+  Project:    https://github.com/TomoyoIsPower/dsh-rules-commands
+  Version:    0.3.0
+  Commit:     6947e5cda474c4af8d05ae62c07a206397a3e74f
+  Copyright:  Copyright (c) 2026 dsh-rules-commands contributors
+  License:    MIT (see LICENSE-MIT)
+
+Adapted portions appear in:
+  - src/host/writeback/block.ts
+  - src/host/writeback/port.ts
+  - src/host/core/rules.ts
+  - src/host/core/paths.ts
+
+These portions were rewritten and modified for dsh-rulekit's data model, per-rule version history and DSH writeback protocol.
+Original dsh-rulekit code, documentation and design are licensed under MITNC-1.0 (see LICENSE-MITNC-1.0), a source-available license and not an OSI-approved open-source license.
+The frozen MITNC-1.0 license text is sourced from https://github.com/the-shop/mitnc/blob/8dea197056e82416279401cd7223d6ff8ad0f198/versions/MITNC-1.0/LICENSE

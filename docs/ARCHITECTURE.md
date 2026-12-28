@@ -57,4 +57,4 @@
 
 - `pnpm test`：类型检查、客户端构建与 47 项测试；CI 在 Ubuntu + Node 22 上运行相同命令。`main` 仅允许 Squash Merge，要求 `Typecheck, build, and test` 通过，并禁止直接推送。
 - 当前真机基线为 Windows 上的 DSH Desktop `0.3.0-rc.5`；其它平台与 DSH 版本尚未验证。自动化测试以纯核心、内存存储/写回与模拟文件端口为主，尚无浏览器端到端测试。
-- 许可文本（`LICENSE-MIT`、`LICENSE-MITNC-1.0`、`NOTICE`）、npm 发布流程与版本号规则尚未完成；项目尚未发布到 npm。
+- 许可文本已落地：上游 MIT 部分见 `LICENSE-MIT`，原创新增部分见 `LICENSE-MITNC-1.0`，归属与改写范围见 `NOTICE`；npm 发布流程与版本号规则尚未完成，项目尚未发布到 npm。

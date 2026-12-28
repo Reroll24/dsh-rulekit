@@ -3,6 +3,7 @@
   "version": "0.1.0-dev.0",
   "private": true,
   "description": "DeepSeek Harness 的共享规则库与 AGENTS.md 规则工作台。",
+  "license": "SEE LICENSE IN LICENSE-MITNC-1.0",
   "type": "module",
   "main": "./lib/host/index.js",
   "exports": {
@@ -19,12 +20,31 @@
     "scripts",
     "cordis.patch.yml",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-MITNC-1.0",
+    "NOTICE"
   ],
   "engines": {
     "node": ">=22",
     "dsh": "^0.3.0-rc.5"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Reroll24/dsh-rulekit.git"
+  },
+  "homepage": "https://github.com/Reroll24/dsh-rulekit#readme",
+  "bugs": {
+    "url": "https://github.com/Reroll24/dsh-rulekit/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "rules",
+    "agents-md",
+    "rules-manager"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/build-client.mjs",
     "prepare": "pnpm run build",
