@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 import { PLUGIN_ID } from '../shared/constants.ts'
 import { App, type LocaleContext } from './App.tsx'
+import { QuickEntry } from './QuickEntry.tsx'
 import { translate } from './i18n.ts'
 import { RulekitIcon } from './ui.tsx'
 
-export const inject = ['slots']
+export const inject = ['slots', 'layout']
 
 interface SlotContext extends LocaleContext {
   slots: {
@@ -41,6 +42,16 @@ export function apply(ctx: SlotContext): void {
       label: () => translate(ctx, 'app.title'),
     },
     EntryIcon,
+  ))
+  ctx.slots.inject('conversation.input.left', () => ctx.slots.register(
+    {
+      name: 'conversation.input.left',
+      id: `${PLUGIN_ID}-quick`,
+      order: 60,
+      label: () => translate(ctx, 'quick.trigger'),
+      inject: () => ({ clientContext: ctx }),
+    },
+    QuickEntry,
   ))
 }
 
