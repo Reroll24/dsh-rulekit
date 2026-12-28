@@ -1,16 +1,29 @@
 # 贡献指南
 
-dsh-rulekit 仍处于早期设计阶段，欢迎通过 Issue 参与需求、场景与设计讨论。核心范围与接口稳定前，请先开 Issue 对齐方向，再提交较大的改动。
+dsh-rulekit 的第一版工作台已经实现，目前处于开发试用阶段。欢迎通过 Issue 反馈问题与讨论场景；较大的改动请先开 Issue 对齐方向。
 
 ## 开发环境
 
-待项目建立代码骨架后补充：DSH 版本要求、包管理器、安装、构建与测试命令。
+- Node.js >= 22
+- pnpm 9.15.1（CI 使用版本）
+- DSH Desktop 0.3.0-rc.5（当前开发与真机验证基线；其它版本尚未验证）
+
+在仓库根目录执行：
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm typecheck
+pnpm test
+```
+
+`pnpm test` 会依次执行类型检查、客户端构建与 Node 内置测试。`pnpm install` 通过 `prepare` 自动构建；`lib/` 是生成的运行产物，已加入 `.gitignore`，请勿提交或手工修改。
 
 ## GitHub Flow
 
 1. 所有改动都从最新的 `main` 开短期分支：`feat/<slug>`、`fix/<slug>`、`docs/<slug>`、`chore/<slug>`、`refactor/<slug>`、`test/<slug>`。`<slug>` 使用小写英文与连字符。
 2. `main` 保持随时可用。不直接向 `main` 推送；包括维护者在内，改动都通过 Pull Request 合入。
-3. 一个 PR 只解决一件事，尽量小。描述中写明：改了什么、为什么改、如何验证；涉及界面时附脱敏后的截图。
+3. 一个 PR 只解决一件事，尽量小。描述中写明：改了什么、为什么改、如何验证；涉及界面时附脱敏后的截图，并在提交前运行 `pnpm test`。
 4. 合并前须通过 CI 并获得维护者审阅，使用 Squash Merge 合并，合并后删除源分支。
 5. 尚未完成的实验性工作使用 Draft PR 或单独分支，不把半成品合入 `main`。
 
