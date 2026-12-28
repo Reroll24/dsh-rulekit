@@ -45,12 +45,13 @@ export function useDialogFocus<T extends HTMLElement>(external?: RefObject<T>): 
       const first = items[0]!
       const last = items[items.length - 1]!
       const active = document.activeElement
+      const index = items.indexOf(active as HTMLElement)
       if (event.shiftKey) {
-        if (active === first || !node.contains(active)) {
+        if (index <= 0) {
           event.preventDefault()
           last.focus({ preventScroll: true })
         }
-      } else if (active === last || !node.contains(active)) {
+      } else if (index === -1 || index === items.length - 1) {
         event.preventDefault()
         first.focus({ preventScroll: true })
       }

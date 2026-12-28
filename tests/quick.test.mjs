@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { availableQuickTags, buildQuickGroups, quickEntriesForTag, resolveQuickTarget } from '../lib/shared/quick.js'
+import { availableQuickTags, buildQuickGroups, quickCandidates, quickEntriesForTag, resolveQuickTarget } from '../lib/shared/quick.js'
 
 function rule(id, status = 'active', tagIds = []) {
   return {
@@ -78,4 +78,10 @@ test('offers only used tags and filters inherited and local rules independently'
   assert.deepEqual(quickEntriesForTag(groups.local, 't2').map((entry) => entry.rule.id), ['l2'])
   assert.equal(quickEntriesForTag(groups.local, 'all').length, 3)
   assert.deepEqual(quickEntriesForTag(groups.local, 'missing'), [])
+})
+
+test('offers only active library rules that are neither inherited nor already members', () => {
+  assert.deepEqual(quickCandidates(state, rootTarget).map((item) => item.id), ['g2'])
+  assert.deepEqual(quickCandidates(state, globalTarget).map((item) => item.id), ['l1', 'l2'])
+  assert.deepEqual(quickCandidates(state, null), [])
 })
