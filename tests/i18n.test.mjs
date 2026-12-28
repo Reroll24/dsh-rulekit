@@ -39,7 +39,7 @@ test('server errors keep specific Chinese copy and are localized by code in Engl
   const tEn = translator('en')
   const serverCodes = [
     'BAD_REQUEST', 'FORBIDDEN', 'NOT_FOUND', 'VALIDATION', 'STALE_REVISION', 'CONFLICT',
-    'TARGET_UNAVAILABLE', 'MARKER_INVALID', 'WRITE_CONFLICT', 'WRITE_FAILED', 'STORAGE_FAILED', 'INTERNAL',
+    'TARGET_UNAVAILABLE', 'MARKER_INVALID', 'BLOCK_CONFIRM_REQUIRED', 'WRITE_CONFLICT', 'WRITE_FAILED', 'STORAGE_FAILED', 'INTERNAL',
   ]
   for (const code of serverCodes) {
     const error = { code, message: `服务器原始提示-${code}` }

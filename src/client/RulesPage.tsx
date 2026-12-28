@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AppState, RuleView, TagRecord, TargetView } from '../shared/types.ts'
 import { api } from './api.ts'
+import { AgentsManager, AgentsManagerMenu } from './AgentsManager.tsx'
 import { apiErrorMessage, type TranslationKey, type Translator } from './i18n.ts'
 import { RuleWorkbench, type RuleWorkbenchActions } from './RuleWorkbench.tsx'
 import { SelectMenu } from './Select.tsx'
@@ -33,6 +34,8 @@ interface Props {
   onRetry: () => void
   actions: RulesActions
   onOpenRule: (ruleId: string) => void
+  onRefresh: () => void
+  onState: (state: AppState) => void
 }
 
 interface WorkspaceGroup {
@@ -185,11 +188,12 @@ function PreviewDialog({ target, t, onClose }: { target: TargetView; t: Translat
   )
 }
 
-export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTargetId, statusLabel, onRetry, actions, onOpenRule }: Props): ReactNode {
+export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTargetId, statusLabel, onRetry, actions, onOpenRule, onRefresh, onState }: Props): ReactNode {
   const [scope, setScope] = useState('global')
   const [selectedByScope, setSelectedByScope] = useState<Record<string, string>>({})
   const [popover, setPopover] = useState<PopoverState | null>(null)
   const [previewTarget, setPreviewTarget] = useState<TargetView | null>(null)
+  const [manageTarget, setManageTarget] = useState<TargetView | null>(null)
 
   const rules = useMemo(() => new Map(state.rules.map((rule) => [rule.id, rule])), [state.rules])
   const workspaceGroups = useMemo<WorkspaceGroup[]>(() => {
@@ -290,6 +294,13 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
         </div>
         <div className="dsh-rk-toolbar-tail">
           {!target.available ? <span className="dsh-rk-write-detail" title={t.language === 'zh' ? target.unavailableReason : t('rules.preview.unavailableDetail')}>{t('rules.unavailable')}</span> : null}
+          <AgentsManagerMenu
+            state={state}
+            t={t}
+            currentTarget={target}
+            busy={busy}
+            onChoose={(next) => { setPopover(null); setManageTarget(next) }}
+          />
           <button type="button" className="dsh-rk-btn is-ghost" disabled={busy} onClick={() => setPreviewTarget(target)}>
             <Icon name="eye" size={14} />{t('rules.preview')}
           </button>
@@ -323,6 +334,17 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
         />
       ) : null}
       {previewTarget ? <PreviewDialog target={previewTarget} t={t} onClose={() => setPreviewTarget(null)} /> : null}
+      {manageTarget ? (
+        <AgentsManager
+          key={manageTarget.id}
+          state={state}
+          t={t}
+          target={manageTarget}
+          onClose={() => setManageTarget(null)}
+          onRefresh={onRefresh}
+          onState={onState}
+        />
+      ) : null}
     </div>
   )
 }
