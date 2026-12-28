@@ -32,10 +32,10 @@ async function request<T extends ApiSuccess = ApiSuccess>(
   try {
     parsed = await response.json()
   } catch {
-    return { ok: false, error: { code: 'BAD_RESPONSE', message: `服务返回了无法解析的响应（HTTP ${response.status}）。` } }
+    return { ok: false, error: { code: 'BAD_RESPONSE', message: 'invalid JSON response', details: { status: response.status } } }
   }
   if (!parsed || typeof parsed !== 'object') {
-    return { ok: false, error: { code: 'BAD_RESPONSE', message: '服务返回了无效响应。' } }
+    return { ok: false, error: { code: 'BAD_RESPONSE', message: 'invalid response body', details: { status: response.status } } }
   }
   return parsed as ApiResponse<T> | ApiFailure
 }

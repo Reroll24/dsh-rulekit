@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import type { AppState, RuleView, TagRecord, TargetView } from '../shared/types.ts'
 import { api } from './api.ts'
-import type { TranslationKey } from './i18n.ts'
+import { apiErrorMessage, type TranslationKey, type Translator } from './i18n.ts'
 import { SelectMenu } from './Select.tsx'
 import { MarkdownPane, MarkdownView } from './markdown.tsx'
 import {
@@ -19,7 +19,7 @@ import {
   statusText,
 } from './ui.tsx'
 
-type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string
+type Translate = Translator
 type WriteStatus = 'idle' | 'writing' | 'written' | 'unchanged' | 'failed'
 
 export interface RulesActions {
@@ -142,7 +142,7 @@ function DetailPopover({
           <h3>{t('rules.detail.usage')}</h3>
           {usedBy.length === 0 && inheritedBy === 0 ? <p className="dsh-rk-muted">{t('rules.detail.noUsage')}</p> : (
             <ul className="dsh-rk-usage-list">
-              {usedBy.length > 0 ? <li>{t('rules.detail.usedBy', { count: usedBy.length })}<span>{usedBy.map((item) => targetName(item, t)).join('、')}</span></li> : null}
+              {usedBy.length > 0 ? <li>{t('rules.detail.usedBy', { count: usedBy.length })}<span>{usedBy.map((item) => targetName(item, t)).join(t('common.listSeparator'))}</span></li> : null}
               {inheritedBy > 0 ? <li>{t('rules.detail.inheritedBy', { count: inheritedBy })}</li> : null}
             </ul>
           )}
@@ -170,14 +170,14 @@ function PreviewDialog({ target, t, onClose }: { target: TargetView; t: Translat
   if (preview === null) {
     content = <div className="dsh-rk-preview-loading"><span className="dsh-rk-spinner" />{t('rules.preview.loading')}</div>
   } else if (!preview.ok) {
-    content = <div className="dsh-rk-alert is-error">{preview.error.message}</div>
+    content = <div className="dsh-rk-alert is-error">{apiErrorMessage(t, preview.error)}</div>
   } else {
     const data = preview.preview
     const text = tab === 'proposed' ? data.proposedText : data.currentText
     content = (
       <>
         <div className="dsh-rk-preview-path"><Icon name="file" />{data.path}</div>
-        {data.markerError ? <div className="dsh-rk-alert is-error">{data.markerError}</div> : null}
+        {data.markerError ? <div className="dsh-rk-alert is-error">{t.language === 'zh' ? data.markerError : t('rules.preview.unavailableDetail')}</div> : null}
         {!data.markerError ? (
           <div className={cx('dsh-rk-preview-sync', data.inSync ? 'is-synced' : 'is-pending')}>
             <span>{data.inSync ? <Icon name="check" size={13} /> : <Icon name="edit" size={13} />}</span>
@@ -421,7 +421,7 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
           <span className="dsh-rk-filecount">{t('rules.fileCount', { count: scopeTargets.length })}</span>
         </div>
         <div className="dsh-rk-toolbar-tail">
-          {!target.available ? <span className="dsh-rk-write-detail" title={target.unavailableReason}>{t('rules.unavailable')}</span> : null}
+          {!target.available ? <span className="dsh-rk-write-detail" title={t.language === 'zh' ? target.unavailableReason : t('rules.preview.unavailableDetail')}>{t('rules.unavailable')}</span> : null}
           <button type="button" className="dsh-rk-btn is-ghost" disabled={busy} onClick={() => setPreviewTarget(target)}>
             <Icon name="eye" size={14} />{t('rules.preview')}
           </button>
@@ -541,7 +541,7 @@ export function RulesPage({ state, t, busy, writeStatus, writeMessage, writeTarg
                         <button
                           type="button"
                           className="dsh-rk-remove-btn"
-                          aria-label={`${t('rules.remove')}：${rule.title}`}
+                          aria-label={t('rules.removeAria', { title: rule.title })}
                           title={t('rules.remove')}
                           disabled={busy || !target.available}
                           onClick={(event) => { event.stopPropagation(); actions.remove(target, rule, member.writeEnabled) }}
