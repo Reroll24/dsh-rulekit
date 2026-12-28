@@ -100,6 +100,24 @@ export function buildQuickGroups(state: Pick<AppState, 'rules' | 'targets'>, tar
   return { inherited, local, activeCount: inherited.length + activeLocal }
 }
 
+/**
+ * Active library rules that can still be added to the target's own
+ * composition. Inherited globals and existing members stay out of the
+ * candidate pool, just like the full rule workbench.
+ */
+export function quickCandidates(
+  state: Pick<AppState, 'rules' | 'targets'>,
+  target: TargetView | null,
+): RuleView[] {
+  if (target === null) return []
+  const groups = buildQuickGroups(state, target)
+  const inheritedIds = new Set(groups.inherited.map((entry) => entry.rule.id))
+  const memberIds = new Set(target.members.map((member) => member.ruleId))
+  return state.rules.filter((rule) =>
+    rule.status === 'active' && !inheritedIds.has(rule.id) && !memberIds.has(rule.id)
+  )
+}
+
 /** Tags actually used by the rules currently offered in the quick entry. */
 export function availableQuickTags(tags: readonly TagRecord[], groups: QuickGroups): TagRecord[] {
   const used = new Set<string>()
