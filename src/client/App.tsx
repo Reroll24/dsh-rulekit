@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ApiFailure, ApiSuccess, AppState, RuleView, TargetView } from '../shared/types.ts'
 import { api } from './api.ts'
-import { useTranslator, type TranslationKey } from './i18n.ts'
+import { apiErrorMessage, successMessageKey, useTranslator, type TranslationKey } from './i18n.ts'
 import { optimisticAdd, optimisticRemove, optimisticRestoreMember, optimisticReorder, optimisticToggle } from '../shared/optimistic.ts'
 import { LibraryPage } from './LibraryPage.tsx'
 import { RulesPage } from './RulesPage.tsx'
@@ -84,11 +84,11 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
       if (initial) {
         const last = response.state.lastWrite
         setWriteStatus(last?.status ?? 'idle')
-        setWriteMessage(last?.message ?? '')
+        setWriteMessage(t.language === 'zh' ? (last?.message ?? '') : '')
         setWriteTargetId(last?.targetIds?.length === 1 ? last.targetIds[0]! : null)
       }
     } else {
-      setLoadError(response.ok ? t('rules.preview.failed') : response.error.message)
+      setLoadError(response.ok ? t('rules.preview.failed') : apiErrorMessage(t, response.error))
     }
     if (initial) setLoading(false)
   }
@@ -125,16 +125,17 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
       if (response.state) setState(response.state)
       const status = response.write?.status === 'unchanged' ? 'unchanged' : 'written'
       setWriteStatus(status)
-      const message = response.message || operation.fallbackMessage
+      const message = t.language === 'zh' && response.message ? response.message : operation.fallbackMessage
       setWriteMessage(message)
       showToast(message, operation.undo, 'rules')
     } else {
       if (response.state) setState(response.state)
       else if (previous !== null) setState(previous)
       else await refreshState(false)
+      const message = apiErrorMessage(t, response.error)
       setWriteStatus('failed')
-      setWriteMessage(response.error.message)
-      showToast(response.error.message, undefined, 'rules')
+      setWriteMessage(message)
+      showToast(message, undefined, 'rules')
       retryRef.current = () => { void runOptimistic(operation) }
     }
     setBusy(false)
@@ -162,9 +163,10 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
       if (response.state) setState(response.state)
       else if (previous !== null) setState(previous)
       else await refreshState(false)
+      const message = apiErrorMessage(t, response.error)
       setWriteStatus('failed')
-      setWriteMessage(response.error.message)
-      showToast(response.error.message, undefined, 'rules')
+      setWriteMessage(message)
+      showToast(message, undefined, 'rules')
       retryRef.current = () => { void runUndo(undo) }
     }
     setBusy(false)
@@ -261,11 +263,14 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
     if (response.ok) {
       if (response.state) setState(response.state)
       else await refreshState(false)
-      if (response.message) showToast(response.message, undefined, 'library')
+      if (response.message) {
+        const message = t.language === 'zh' ? response.message : t(successMessageKey(method, path))
+        showToast(message, undefined, 'library')
+      }
     } else {
       if (response.state) setState(response.state)
       else await refreshState(false)
-      showToast(response.error.message, undefined, 'library')
+      showToast(apiErrorMessage(t, response.error), undefined, 'library')
     }
     setBusy(false)
     return response

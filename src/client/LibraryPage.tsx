@@ -12,7 +12,7 @@ import type {
   VersionReason,
 } from '../shared/types.ts'
 import { api } from './api.ts'
-import type { TranslationKey } from './i18n.ts'
+import { apiErrorMessage, type TranslationKey, type Translator } from './i18n.ts'
 import { SelectMenu } from './Select.tsx'
 import { MarkdownEditor, MarkdownPane } from './markdown.tsx'
 import {
@@ -28,7 +28,7 @@ import {
   statusText,
 } from './ui.tsx'
 
-type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string
+type Translate = Translator
 type Mutate = (method: string, path: string, body?: unknown) => Promise<ApiSuccess | ApiFailure>
 
 interface Props {
@@ -165,7 +165,7 @@ function TaxonomyManager({
     setError('')
     const response = await onMutation('POST', `/${singular}`, { name })
     if (response.ok) setNewName('')
-    else setError(response.error.message)
+    else setError(apiErrorMessage(t, response.error))
   }
 
   const rename = async () => {
@@ -180,7 +180,7 @@ function TaxonomyManager({
     if (response.ok) {
       setEditingId(null)
       setError('')
-    } else setError(response.error.message)
+    } else setError(apiErrorMessage(t, response.error))
   }
 
   const remove = async (id: string) => {
@@ -188,7 +188,7 @@ function TaxonomyManager({
     if (response.ok) {
       setDeletingId(null)
       setError('')
-    } else setError(response.error.message)
+    } else setError(apiErrorMessage(t, response.error))
   }
 
   const deleting = items.find((item) => item.id === deletingId)
@@ -350,8 +350,8 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
 
   const visibleRules = useMemo(() => {
     const filtered = baseRules.filter((rule) => statusFilter === 'all' ? rule.status === 'active' || rule.status === 'disabled' : rule.status === statusFilter)
-    return [...filtered].sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title, 'zh-CN') : b.updatedAt.localeCompare(a.updatedAt))
-  }, [baseRules, sort, statusFilter])
+    return [...filtered].sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title, t.language === 'en' ? 'en' : 'zh-CN') : b.updatedAt.localeCompare(a.updatedAt))
+  }, [baseRules, sort, statusFilter, t.language])
 
   const dirty = creating
     ? draft.title.trim() !== '' || draft.body.trim() !== '' || draft.categoryId !== null || draft.tagIds.length > 0
@@ -438,7 +438,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
         setDetail(response.detail)
       } else {
         setDetail(null)
-        setDetailError({ id: selectedId, message: response.error.message })
+        setDetailError({ id: selectedId, message: apiErrorMessage(t, response.error) })
       }
     })
     return () => { alive = false }
@@ -772,7 +772,7 @@ export function LibraryPage({ state, t, busy, focusRule, onMutation, onRefresh }
                   <h3>{t('lib.usageTitle')}</h3>
                   {usedTargets.length === 0 && inheritedBy.length === 0 ? <p className="dsh-rk-muted">{t('lib.usageNone')}</p> : (
                     <>
-                      {usedTargets.length > 0 ? <p>{t('lib.usageDirect', { targets: usedTargets.map((target) => targetName(target, t)).join('、') })}</p> : null}
+                      {usedTargets.length > 0 ? <p>{t('lib.usageDirect', { targets: usedTargets.map((target) => targetName(target, t)).join(t('common.listSeparator')) })}</p> : null}
                       {inheritedBy.length > 0 ? <p>{t('lib.usageInherited', { count: inheritedBy.length })}</p> : null}
                     </>
                   )}
