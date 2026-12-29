@@ -31,6 +31,23 @@ interface MenuPlacement {
 }
 
 /**
+ * Scroll the menu itself just enough to reveal one option. Using
+ * scrollIntoView here would also scroll ancestor scrollers (and fire window
+ * scroll events), which used to dismiss the menu while using the keyboard.
+ */
+function scrollIndexIntoView(menu: HTMLDivElement | null, index: number): void {
+  const item = menu?.querySelector<HTMLElement>(`[data-index="${index}"]`)
+  if (!menu || !item) return
+  const menuRect = menu.getBoundingClientRect()
+  const itemRect = item.getBoundingClientRect()
+  const inset = menu.clientTop + 4
+  const viewTop = menuRect.top + inset
+  const viewBottom = menuRect.bottom - inset
+  if (itemRect.top < viewTop) menu.scrollTop -= viewTop - itemRect.top
+  else if (itemRect.bottom > viewBottom) menu.scrollTop += itemRect.bottom - viewBottom
+}
+
+/**
  * Self-drawn select replacing the native OS popup. The trigger looks like a
  * compact pill/field and the options open in a themed, animated listbox that
  * is portalled so cards with overflow:hidden never clip it.
@@ -120,6 +137,7 @@ export function SelectMenu({
       next = (next + direction + options.length) % options.length
       if (!options[next]?.disabled) {
         setActiveIndex(next)
+        scrollIndexIntoView(menuRef.current, next)
         return
       }
     }
@@ -151,9 +169,11 @@ export function SelectMenu({
     } else if (event.key === 'Home') {
       event.preventDefault()
       setActiveIndex(0)
+      scrollIndexIntoView(menuRef.current, 0)
     } else if (event.key === 'End') {
       event.preventDefault()
       setActiveIndex(options.length - 1)
+      scrollIndexIntoView(menuRef.current, options.length - 1)
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       choose(activeIndex)
@@ -169,29 +189,33 @@ export function SelectMenu({
   useEffect(() => {
     if (!open) return
     const menu = menuRef.current
-    window.requestAnimationFrame(() => menu?.focus({ preventScroll: true }))
+    const frame = window.requestAnimationFrame(() => {
+      menu?.focus({ preventScroll: true })
+      scrollIndexIntoView(menu, activeIndex)
+    })
     const onPointer = (event: MouseEvent) => {
       const target = event.target as Node
       if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return
       setOpen(false)
     }
+    const onScroll = (event: Event) => {
+      const target = event.target
+      // Scrolling the menu body or dragging its own scrollbar must not count
+      // as an outside scroll that dismisses the menu.
+      if (target instanceof Node && menuRef.current?.contains(target)) return
+      setOpen(false)
+    }
     const onDismiss = () => setOpen(false)
     document.addEventListener('mousedown', onPointer)
     window.addEventListener('resize', onDismiss)
-    window.addEventListener('scroll', onDismiss, true)
+    window.addEventListener('scroll', onScroll, true)
     return () => {
+      window.cancelAnimationFrame(frame)
       document.removeEventListener('mousedown', onPointer)
       window.removeEventListener('resize', onDismiss)
-      window.removeEventListener('scroll', onDismiss, true)
+      window.removeEventListener('scroll', onScroll, true)
     }
   }, [open])
-
-  useEffect(() => {
-    if (!open) return
-    const menu = menuRef.current
-    const item = menu?.querySelector<HTMLElement>(`[data-index="${activeIndex}"]`)
-    item?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex, open])
 
   useEffect(() => () => {
     if (hintTimer.current !== null) window.clearTimeout(hintTimer.current)
