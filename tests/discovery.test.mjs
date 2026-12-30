@@ -65,6 +65,108 @@ test('discovers global and bounded workspace targets without duplicates', async 
   }
 })
 
+test('discovers workspace targets through DSH 0.4 environments without workspace.path', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rulekit-discovery-04-'))
+  try {
+    const dshHome = join(root, 'dsh-home')
+    const alpha = join(root, 'alpha')
+    const beta = join(root, 'beta')
+    await mkdir(dshHome, { recursive: true })
+    await mkdir(join(alpha, 'nested'), { recursive: true })
+    await mkdir(beta, { recursive: true })
+    await writeFile(join(alpha, 'AGENTS.md'), 'alpha root')
+    await writeFile(join(alpha, 'nested', 'AGENTS.md'), 'alpha nested')
+    await writeFile(join(beta, 'AGENTS.md'), 'beta root')
+
+    const registry = {
+      list: () => [
+        { id: 'ws-alpha', title: 'Alpha', defaultEnvironmentId: 'env-alpha' },
+        { id: 'ws-alpha-copy', title: 'Alpha copy', defaultEnvironmentId: 'env-alpha-copy' },
+        { id: 'ws-beta', title: 'Beta', defaultEnvironmentId: 'env-beta' },
+        { id: 'ws-broken', title: 'Broken', defaultEnvironmentId: 'env-missing' },
+      ],
+      environments: {
+        mainDirectory: (id) => {
+          if (id === 'env-alpha' || id === 'env-alpha-copy') return alpha
+          if (id === 'env-beta') return beta
+          throw new Error('ENVIRONMENT_UNKNOWN')
+        },
+      },
+    }
+
+    const targets = await discoverTargets({ dshHome, workspaceRegistry: registry, storedTargets: [] })
+    assert.equal(targets[0].id, GLOBAL_TARGET_ID)
+    const alphaTargets = targets.filter((target) => target.workspaceId === 'ws-alpha')
+    assert.deepEqual(alphaTargets.map((target) => target.relativePath), ['AGENTS.md', 'nested/AGENTS.md'])
+    assert.ok(alphaTargets.every((target) => target.workspacePath === resolve(alpha)))
+    assert.equal(targets.some((target) => target.workspaceId === 'ws-alpha-copy'), false)
+    assert.deepEqual(
+      targets.filter((target) => target.workspaceId === 'ws-beta').map((target) => target.relativePath),
+      ['AGENTS.md'],
+    )
+    assert.equal(targets.some((target) => target.workspaceId === 'ws-broken'), false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('prefers the DSH 0.4 environment directory and falls back to legacy workspace.path', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rulekit-discovery-fallback-'))
+  try {
+    const dshHome = join(root, 'dsh-home')
+    const environmentDir = join(root, 'environment-dir')
+    const legacyDir = join(root, 'legacy-dir')
+    const fallbackDir = join(root, 'fallback-dir')
+    await mkdir(dshHome, { recursive: true })
+    await mkdir(environmentDir, { recursive: true })
+    await mkdir(legacyDir, { recursive: true })
+    await mkdir(fallbackDir, { recursive: true })
+    await writeFile(join(environmentDir, 'AGENTS.md'), 'environment')
+    await writeFile(join(legacyDir, 'AGENTS.md'), 'legacy')
+    await writeFile(join(fallbackDir, 'AGENTS.md'), 'fallback')
+
+    const registry = {
+      list: () => [
+        {
+          id: 'ws-env',
+          title: 'Environment',
+          path: legacyDir,
+          defaultEnvironmentId: 'env-1',
+        },
+        { id: 'ws-legacy', title: 'Legacy', path: legacyDir },
+        {
+          id: 'ws-fallback',
+          title: 'Fallback',
+          path: fallbackDir,
+          defaultEnvironmentId: 'env-throws',
+        },
+        { id: 'ws-empty', title: 'Empty', defaultEnvironmentId: 'env-empty' },
+        { id: 'ws-none', title: 'None' },
+      ],
+      environments: {
+        mainDirectory: (id) => {
+          if (id === 'env-1') return environmentDir
+          if (id === 'env-empty') return ''
+          throw new Error('ENVIRONMENT_UNKNOWN')
+        },
+      },
+    }
+
+    const targets = await discoverTargets({ dshHome, workspaceRegistry: registry, storedTargets: [] })
+    const rootPathFor = (workspaceId) => {
+      const target = targets.find((item) => item.workspaceId === workspaceId && item.relativePath === 'AGENTS.md')
+      return target?.workspacePath
+    }
+    assert.equal(rootPathFor('ws-env'), resolve(environmentDir))
+    assert.equal(rootPathFor('ws-legacy'), resolve(legacyDir))
+    assert.equal(rootPathFor('ws-fallback'), resolve(fallbackDir))
+    assert.equal(targets.some((target) => target.workspaceId === 'ws-empty'), false)
+    assert.equal(targets.some((target) => target.workspaceId === 'ws-none'), false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('matches the host API routes deterministically', () => {
   assert.deepEqual(matchRoute('GET', `${API_PREFIX}/state`, API_PREFIX), { name: 'state' })
   assert.deepEqual(matchRoute('GET', `${API_PREFIX}/rules/abc`, API_PREFIX), { name: 'rule', id: 'abc' })

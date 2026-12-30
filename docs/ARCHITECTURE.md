@@ -22,7 +22,7 @@
 - 只有状态为 `active` 且成员 `writeEnabled === true` 的规则会被写出；停用、归档、已删除的规则保留成员关系与写回开关但不写入。
 - 规则版本：新建生成第 1 版；有实际变化的显式保存或恢复留下版本。若可编辑内容已与某条历史版本一致，则复用并提升该版本为最新，不保存重复快照；无实际变化不产生版本。删除为软删除，从「已删除」恢复只还原状态与写回，不追加内容版本。默认保留每规则最近 3 版、24 小时内全部保留，超过后收敛为最近 50 版（可配置）；启动对账按内容清理旧记录中的重复版本。
 - `TargetRecord`：全局目标 `global` 或具体工作区文件目标；`members` 有序，每项为 `{ ruleId, writeEnabled, addedAt }`。成员排序保存为成员数组顺序；重排接口接受可见成员子集并保持未列出成员的槽位。模板仅预留 `originTemplateId` 与空 `templates` 表位。
-- 目标发现：全局为 `$DSH_HOME/AGENTS.md`；工作区来自 `workspaceRegistry`，包含各工作区根目录和目录内有界扫描到的子目录 `AGENTS.md`，跳过 `.git`、`node_modules` 等目录、不跟随符号链接并去重。目标文件尚不存在也可选择，首次有效写入才创建。
+- 目标发现：全局为 `$DSH_HOME/AGENTS.md`；工作区来自 `workspaceRegistry`，包含各工作区根目录和目录内有界扫描到的子目录 `AGENTS.md`，跳过 `.git`、`node_modules` 等目录、不跟随符号链接并去重。DSH 0.4 起工作区目录经 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 解析，DSH 0.3 回退读取旧的 `workspace.path`；单个工作区环境异常只跳过该工作区。目标文件尚不存在也可选择，首次有效写入才创建。
 - 生效与继承：全局继承集合是全局目标当前直接材料化的规则；工作区页面只读展示继承并只能追加自己的规则。工作区文件只写自己的直接材料化集合，不把全局规则重复写入；候选区只包含启用且未被当前目标继承或加入的规则。
 
 ## 写回协议
@@ -55,6 +55,6 @@
 
 ## 验证与发布状态
 
-- `pnpm test`：类型检查、客户端构建与 52 项测试；CI 在 Ubuntu + Node 22 上运行相同命令。`main` 仅允许 Squash Merge，要求 `Typecheck, build, and test` 通过，并禁止直接推送。
-- 当前真机基线为 Windows 上的 DSH Desktop `0.3.0-rc.5`；其它平台与 DSH 版本尚未验证。自动化测试以纯核心、内存存储/写回与模拟文件端口为主，尚无浏览器端到端测试。
+- `pnpm test`：类型检查、客户端构建与 80 项测试；CI 在 Ubuntu + Node 22 上运行相同命令。`main` 仅允许 Squash Merge，要求 `Typecheck, build, and test` 通过，并禁止直接推送。
+- 已在 Windows 上验证 DSH `0.3.0-rc.5` 与 `0.4.0-rc.2`（0.4 通过隔离 web 环境验证插件加载、API 与工作区目标发现；0.3 为界面回归基线）；其它平台与 DSH 版本尚未验证。自动化测试以纯核心、内存存储/写回与模拟文件端口为主，尚无浏览器端到端测试。
 - 许可文本已落地：上游 MIT 部分见 `LICENSE-MIT`，原创新增部分见 `LICENSE-MITNC-1.0`，归属与改写范围见 `NOTICE`；npm 发布流程与版本号规则尚未完成，项目尚未发布到 npm。
