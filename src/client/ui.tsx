@@ -2,11 +2,13 @@ import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject }
 import { createPortal } from 'react-dom'
 import type { CategoryRecord, RuleStatus, RuleView, TagRecord } from '../shared/types.ts'
 import type { TranslationKey } from './i18n.ts'
+import { useUiZoomFactor, zoomStyle } from './zoom.ts'
 
 type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string
 
 export function Portal({ children }: { children: ReactNode }): ReactNode {
-  return createPortal(<div className="dsh-rk-portal">{children}</div>, document.body)
+  const zoom = useUiZoomFactor()
+  return createPortal(<div className="dsh-rk-portal" style={zoomStyle(zoom)}>{children}</div>, document.body)
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -76,7 +78,7 @@ export function RulekitIcon({ size = 20, active = false }: { size?: number; acti
   )
 }
 
-type IconName = 'plus' | 'close' | 'check' | 'search' | 'grip' | 'chevron' | 'file' | 'folder' | 'history' | 'trash' | 'arrow' | 'eye' | 'restore' | 'edit'
+type IconName = 'plus' | 'close' | 'check' | 'search' | 'grip' | 'chevron' | 'file' | 'folder' | 'history' | 'trash' | 'arrow' | 'eye' | 'restore' | 'edit' | 'sliders'
 
 export function Icon({ name, size = 15, className = '' }: { name: IconName; size?: number; className?: string }): ReactNode {
   const common = {
@@ -105,6 +107,7 @@ export function Icon({ name, size = 15, className = '' }: { name: IconName; size
   if (name === 'arrow') return <svg {...common}><path d="M3 8h10M9 4l4 4-4 4" /></svg>
   if (name === 'eye') return <svg {...common}><path d="M1.7 8s2.2-4 6.3-4 6.3 4 6.3 4-2.2 4-6.3 4S1.7 8 1.7 8Z" /><circle cx="8" cy="8" r="1.8" /></svg>
   if (name === 'restore') return <svg {...common}><path d="M3 5.5A5.5 5.5 0 1 1 2.8 8M3 2.5v3h3" /></svg>
+  if (name === 'sliders') return <svg {...common}><path d="M2.5 4h3M8.5 4h5M2.5 8h6.5M12 8h1.5M2.5 12h1.5M7 12h6.5" /><circle cx="7" cy="4" r="1.5" /><circle cx="10.5" cy="8" r="1.5" /><circle cx="5.5" cy="12" r="1.5" /></svg>
   return <svg {...common}><path d="m9.8 2.8 3.4 3.4-7.8 7.8H2v-3.4l7.8-7.8ZM8.2 4.4l3.4 3.4" /></svg>
 }
 
@@ -202,7 +205,7 @@ export function Modal({
   return (
     <Portal>
       <div className="dsh-rk-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-        <section ref={ref} tabIndex={-1} className="dsh-rk-modal" role="dialog" aria-modal="true" aria-label={title} style={{ width: `min(${width}px, calc(100vw - 32px))` }}>
+        <section ref={ref} tabIndex={-1} className="dsh-rk-modal" role="dialog" aria-modal="true" aria-label={title} style={{ width: `min(${width}px, calc((100vw - 32px) / var(--rk-zoom)))` }}>
           <header className="dsh-rk-modal-head">
             <h2>{title}</h2>
             <button type="button" className="dsh-rk-icon-btn" aria-label={closeLabel} onClick={onClose}><Icon name="close" /></button>

@@ -1,18 +1,22 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import type { ApiFailure, ApiSuccess, AppState, RuleView, TargetView } from '../shared/types.ts'
 import { api } from './api.ts'
 import { apiErrorMessage, successMessageKey, useTranslator, type TranslationKey } from './i18n.ts'
 import { optimisticAdd, optimisticRemove, optimisticRestoreMember, optimisticReorder, optimisticToggle } from '../shared/optimistic.ts'
 import { LibraryPage } from './LibraryPage.tsx'
 import { RulesPage } from './RulesPage.tsx'
+import { SettingsPage } from './SettingsPage.tsx'
 import { Icon, Portal, RulekitIcon } from './ui.tsx'
 import { CSS } from './styles.ts'
+import { useUiZoomFactor, zoomStyle } from './zoom.ts'
 
 export interface LocaleContext {
   get?: (name: string) => unknown
 }
 
 type WriteUiState = 'idle' | 'writing' | 'written' | 'unchanged' | 'failed'
+
+type PageKey = 'rules' | 'library' | 'settings'
 
 interface UndoOperation {
   targetId: string
@@ -42,6 +46,7 @@ interface ToastState {
 
 export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
   const t = useTranslator(ctx)
+  const zoom = useUiZoomFactor()
   const [state, setState] = useState<AppState | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -49,13 +54,14 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
   const [writeStatus, setWriteStatus] = useState<WriteUiState>('idle')
   const [writeMessage, setWriteMessage] = useState('')
   const [writeTargetId, setWriteTargetId] = useState<string | null>(null)
-  const [page, setPage] = useState<'rules' | 'library'>('rules')
+  const [page, setPage] = useState<PageKey>('rules')
   const [toast, setToast] = useState<ToastState | null>(null)
   const [focusRule, setFocusRule] = useState<{ id: string; nonce: number } | null>(null)
   const [sidebarPulse, setSidebarPulse] = useState(false)
   const toastTimer = useRef<number | null>(null)
   const retryRef = useRef<(() => void) | null>(null)
   const mounted = useRef(true)
+  const baseId = useId()
 
   const clearToastTimer = () => {
     if (toastTimer.current !== null) {
@@ -281,6 +287,30 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
     setPage('library')
   }
 
+  const tabs: Array<{ key: PageKey; label: string }> = [
+    { key: 'rules', label: t('app.rulesTab') },
+    { key: 'library', label: t('app.libraryTab') },
+    { key: 'settings', label: t('app.settingsTab') },
+  ]
+  const tabDomId = (key: PageKey): string => `${baseId}-tab-${key}`
+  const panelDomId = (key: PageKey): string => `${baseId}-panel-${key}`
+  const selectTab = (next: PageKey): void => {
+    setPage(next)
+    window.requestAnimationFrame(() => {
+      document.getElementById(tabDomId(next))?.focus()
+    })
+  }
+  const onTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void => {
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length
+    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + tabs.length) % tabs.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = tabs.length - 1
+    if (nextIndex === null) return
+    event.preventDefault()
+    selectTab(tabs[nextIndex]!.key)
+  }
+
   const statusText = writeStatus === 'writing'
     ? t('rules.writing')
     : writeStatus === 'failed'
@@ -292,35 +322,49 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
           : t('rules.ready')
 
   return (
-    <div className="dsh-rk-root">
+    <div className="dsh-rk-root" style={zoomStyle(zoom)}>
       <style>{CSS}</style>
       <header className="dsh-rk-pagehead">
         <div className="dsh-rk-title-wrap">
           <span className="dsh-rk-title-icon" aria-hidden="true"><RulekitIcon size={24} active={sidebarPulse} /></span>
           <h1>{t('app.title')}</h1>
         </div>
-        <div className="dsh-rk-segment" role="tablist" aria-label={t('app.title')}>
+        <div className="dsh-rk-segment" role="tablist" aria-label={t('app.pagesLabel')}>
           <span className="dsh-rk-segment-thumb" data-page={page} aria-hidden="true" />
-          <button type="button" role="tab" aria-selected={page === 'rules'} className={page === 'rules' ? 'is-active' : ''} onClick={() => setPage('rules')}>
-            {t('app.rulesTab')}
-          </button>
-          <button type="button" role="tab" aria-selected={page === 'library'} className={page === 'library' ? 'is-active' : ''} onClick={() => setPage('library')}>
-            {t('app.libraryTab')}
-          </button>
+          {tabs.map((tab, index) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              id={tabDomId(tab.key)}
+              aria-selected={page === tab.key}
+              aria-controls={tab.key === 'settings' || state !== null ? panelDomId(tab.key) : undefined}
+              tabIndex={page === tab.key ? 0 : -1}
+              className={page === tab.key ? 'is-active' : ''}
+              onClick={() => setPage(tab.key)}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </header>
 
-      {loading ? (
-        <div className="dsh-rk-loading"><span className="dsh-rk-spinner" />{t('app.loading')}</div>
-      ) : state === null ? (
-        <div className="dsh-rk-fatal">
-          <h2>{t('app.loadFailed')}</h2>
-          <p>{loadError}</p>
-          <button type="button" className="dsh-rk-btn is-primary" onClick={() => { void refreshState(true) }}>{t('app.retry')}</button>
-        </div>
+      {state === null ? (
+        page !== 'settings' ? (
+          loading ? (
+            <div className="dsh-rk-loading"><span className="dsh-rk-spinner" />{t('app.loading')}</div>
+          ) : (
+            <div className="dsh-rk-fatal">
+              <h2>{t('app.loadFailed')}</h2>
+              <p>{loadError}</p>
+              <button type="button" className="dsh-rk-btn is-primary" onClick={() => { void refreshState(true) }}>{t('app.retry')}</button>
+            </div>
+          )
+        ) : null
       ) : (
         <>
-          <div className="dsh-rk-view" hidden={page !== 'rules'}>
+          <div className="dsh-rk-view" id={panelDomId('rules')} role="tabpanel" aria-labelledby={tabDomId('rules')} hidden={page !== 'rules'}>
             <RulesPage
               state={state}
               t={t}
@@ -336,7 +380,7 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
               onState={(next) => setState(next)}
             />
           </div>
-          <div className="dsh-rk-view" hidden={page !== 'library'}>
+          <div className="dsh-rk-view" id={panelDomId('library')} role="tabpanel" aria-labelledby={tabDomId('library')} hidden={page !== 'library'}>
             <LibraryPage
               state={state}
               t={t}
@@ -348,6 +392,9 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
           </div>
         </>
       )}
+      <div className="dsh-rk-view" id={panelDomId('settings')} role="tabpanel" aria-labelledby={tabDomId('settings')} hidden={page !== 'settings'}>
+        <SettingsPage t={t} />
+      </div>
 
       {toast && toast.scope === page ? (
         <Portal>
