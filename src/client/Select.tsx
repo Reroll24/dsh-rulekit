@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { Icon, Portal, cx } from './ui.tsx'
+import { useUiZoomFactor } from './zoom.ts'
 
 export interface SelectOption {
   value: string
@@ -35,16 +36,16 @@ interface MenuPlacement {
  * scrollIntoView here would also scroll ancestor scrollers (and fire window
  * scroll events), which used to dismiss the menu while using the keyboard.
  */
-function scrollIndexIntoView(menu: HTMLDivElement | null, index: number): void {
+function scrollIndexIntoView(menu: HTMLDivElement | null, index: number, zoom: number): void {
   const item = menu?.querySelector<HTMLElement>(`[data-index="${index}"]`)
   if (!menu || !item) return
   const menuRect = menu.getBoundingClientRect()
   const itemRect = item.getBoundingClientRect()
-  const inset = menu.clientTop + 4
+  const inset = (menu.clientTop + 4) * zoom
   const viewTop = menuRect.top + inset
   const viewBottom = menuRect.bottom - inset
-  if (itemRect.top < viewTop) menu.scrollTop -= viewTop - itemRect.top
-  else if (itemRect.bottom > viewBottom) menu.scrollTop += itemRect.bottom - viewBottom
+  if (itemRect.top < viewTop) menu.scrollTop = Math.max(0, menu.scrollTop - (viewTop - itemRect.top) / zoom)
+  else if (itemRect.bottom > viewBottom) menu.scrollTop += (itemRect.bottom - viewBottom) / zoom
 }
 
 /**
@@ -73,6 +74,14 @@ export function SelectMenu({
   const [activeIndex, setActiveIndex] = useState(0)
   const [placement, setPlacement] = useState<MenuPlacement>({ left: 0, top: 0, width: 200, up: false })
   const [hintOpen, setHintOpen] = useState(false)
+  const zoom = useUiZoomFactor()
+  const zoomRef = useRef(zoom)
+
+  useEffect(() => {
+    if (zoomRef.current === zoom) return
+    zoomRef.current = zoom
+    setOpen(false)
+  }, [zoom])
 
   const selectedIndex = options.findIndex((item) => item.value === value)
   const selected = selectedIndex >= 0 ? options[selectedIndex] : options[0]
@@ -96,15 +105,15 @@ export function SelectMenu({
     const trigger = triggerRef.current
     if (!trigger) return
     const rect = trigger.getBoundingClientRect()
-    const estimated = Math.min(320, options.length * 38 + 16)
+    const estimated = Math.min(320, options.length * 38 + 16) * zoom
     const spaceBelow = window.innerHeight - rect.bottom
     const up = spaceBelow < estimated + 10 && rect.top > estimated + 10
-    const width = Math.max(rect.width, 196)
+    const width = Math.max(rect.width, 196 * zoom)
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
     const top = up
       ? Math.max(8, rect.top - estimated - 8)
       : Math.min(Math.max(8, window.innerHeight - estimated - 8), rect.bottom + 7)
-    setPlacement({ left, top, width, up })
+    setPlacement({ left: left / zoom, top: top / zoom, width: width / zoom, up })
   }
 
   const openMenu = () => {
@@ -137,7 +146,7 @@ export function SelectMenu({
       next = (next + direction + options.length) % options.length
       if (!options[next]?.disabled) {
         setActiveIndex(next)
-        scrollIndexIntoView(menuRef.current, next)
+        scrollIndexIntoView(menuRef.current, next, zoom)
         return
       }
     }
@@ -169,11 +178,11 @@ export function SelectMenu({
     } else if (event.key === 'Home') {
       event.preventDefault()
       setActiveIndex(0)
-      scrollIndexIntoView(menuRef.current, 0)
+      scrollIndexIntoView(menuRef.current, 0, zoom)
     } else if (event.key === 'End') {
       event.preventDefault()
       setActiveIndex(options.length - 1)
-      scrollIndexIntoView(menuRef.current, options.length - 1)
+      scrollIndexIntoView(menuRef.current, options.length - 1, zoom)
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       choose(activeIndex)
@@ -191,7 +200,7 @@ export function SelectMenu({
     const menu = menuRef.current
     const frame = window.requestAnimationFrame(() => {
       menu?.focus({ preventScroll: true })
-      scrollIndexIntoView(menu, activeIndex)
+      scrollIndexIntoView(menu, activeIndex, zoom)
     })
     const onPointer = (event: MouseEvent) => {
       const target = event.target as Node
@@ -215,7 +224,7 @@ export function SelectMenu({
       window.removeEventListener('resize', onDismiss)
       window.removeEventListener('scroll', onScroll, true)
     }
-  }, [open])
+  }, [open, zoom])
 
   useEffect(() => () => {
     if (hintTimer.current !== null) window.clearTimeout(hintTimer.current)

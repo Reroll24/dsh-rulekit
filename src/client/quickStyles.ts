@@ -33,13 +33,14 @@ export const QUICK_CSS = `
 .dsh-rk-qe-trigger, .dsh-rk-qe-trigger * { -webkit-tap-highlight-color: transparent; }
 
 /* Wide modal: two independent workbench columns, no nested outer card. */
-.dsh-rk-qe-backdrop { padding: 16px; }
+.dsh-rk-qe-backdrop { padding: calc(16px / var(--rk-zoom)); }
 .dsh-rk-qe-modal {
-  width: min(1120px, calc(100vw - 32px));
-  height: min(760px, calc(100vh - 32px));
-  height: min(760px, calc(100dvh - 32px));
+  width: min(1120px, calc((100vw - 32px) / var(--rk-zoom)));
+  height: min(760px, calc((100vh - 32px) / var(--rk-zoom)));
+  height: min(760px, calc((100dvh - 32px) / var(--rk-zoom)));
   max-height: none;
   background: #0d0e11;
+  container-type: inline-size;
 }
 .dsh-rk-qe-dialog-head {
   flex: none;
@@ -114,22 +115,26 @@ export const QUICK_CSS = `
 
 @media (max-width: 900px) {
   .dsh-rk-qe-modal {
-    width: calc(100vw - 24px);
-    height: min(860px, calc(100vh - 24px));
-    height: min(860px, calc(100dvh - 24px));
+    width: calc((100vw - 24px) / var(--rk-zoom));
+    height: min(860px, calc((100vh - 24px) / var(--rk-zoom)));
+    height: min(860px, calc((100dvh - 24px) / var(--rk-zoom)));
   }
+}
+@container (max-width: 900px) {
   .dsh-rk-qe-modal-body { overflow-y: auto; overscroll-behavior: contain; }
   .dsh-rk-qe-workbench { flex: none; }
   .dsh-rk-qe-workbench > .dsh-rk-two-col { flex: none; min-height: auto; height: auto; max-height: none; }
   .dsh-rk-qe-workbench .dsh-rk-stage, .dsh-rk-qe-workbench .dsh-rk-candidates { min-height: 320px; max-height: 520px; }
 }
 @media (max-width: 620px) {
-  .dsh-rk-qe-backdrop { padding: 8px; }
+  .dsh-rk-qe-backdrop { padding: calc(8px / var(--rk-zoom)); }
   .dsh-rk-qe-modal {
-    width: calc(100vw - 16px);
-    height: min(860px, calc(100vh - 16px));
-    height: min(860px, calc(100dvh - 16px));
+    width: calc((100vw - 16px) / var(--rk-zoom));
+    height: min(860px, calc((100vh - 16px) / var(--rk-zoom)));
+    height: min(860px, calc((100dvh - 16px) / var(--rk-zoom)));
   }
+}
+@container (max-width: 620px) {
   .dsh-rk-qe-dialog-head { padding: 13px 12px 11px 14px; gap: 8px; flex-wrap: wrap; }
   .dsh-rk-qe-head-tail { margin-left: auto; }
   .dsh-rk-qe-modal-body { padding: 10px 10px 12px; }

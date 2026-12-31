@@ -17,6 +17,7 @@ import {
   cx,
   statusText,
 } from './ui.tsx'
+import { useUiZoomFactor } from './zoom.ts'
 
 type Translate = Translator
 type WriteStatus = 'idle' | 'writing' | 'written' | 'unchanged' | 'failed'
@@ -76,6 +77,7 @@ function DetailPopover({
 }): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
   useDialogFocus(ref)
+  const zoom = useUiZoomFactor()
   useEffect(() => {
     const onPointer = (event: MouseEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node)) onClose()
@@ -90,9 +92,9 @@ function DetailPopover({
       document.removeEventListener('keydown', onKey)
     }
   }, [onClose])
-  const width = Math.min(370, window.innerWidth - 24)
+  const width = Math.min(370 * zoom, window.innerWidth - 24)
   const left = Math.max(12, Math.min(x + 18, window.innerWidth - width - 12))
-  const top = Math.max(12, Math.min(y - 8, window.innerHeight - 440))
+  const top = Math.max(12, Math.min(y - 8, window.innerHeight - 440 * zoom))
   const category = rule.categoryId ? state.categories.find((item) => item.id === rule.categoryId) : undefined
   const tags = rule.tagIds.map((id) => state.tags.find((tag) => tag.id === id)).filter((tag): tag is TagRecord => tag !== undefined)
   const usedBy = state.targets.filter((target) => target.members.some((member) => member.ruleId === rule.id))
@@ -102,7 +104,7 @@ function DetailPopover({
     : 0
   return (
     <Portal>
-      <aside ref={ref} className="dsh-rk-popover" role="dialog" aria-label={rule.title} style={{ left, top, width }}>
+      <aside ref={ref} className="dsh-rk-popover" role="dialog" aria-label={rule.title} style={{ left: left / zoom, top: top / zoom, width: width / zoom }}>
         <header className="dsh-rk-popover-head">
           <div className="dsh-rk-popover-kicker">
             {category ? <CategoryPill category={category} /> : <span className="dsh-rk-pill is-muted">{t('rules.detail.category')} —</span>}

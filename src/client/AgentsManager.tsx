@@ -18,6 +18,7 @@ import type {
 import { api } from './api.ts'
 import { apiErrorMessage, type TranslationKey, type Translator } from './i18n.ts'
 import { MarkdownEditor, MarkdownView } from './markdown.tsx'
+import { SelectMenu } from './Select.tsx'
 import {
   EmptyState,
   Icon,
@@ -27,6 +28,7 @@ import {
   cx,
   useDialogFocus,
 } from './ui.tsx'
+import { useUiZoomFactor } from './zoom.ts'
 
 type Translate = Translator
 
@@ -48,6 +50,14 @@ export function AgentsManagerMenu({
   const [active, setActive] = useState(0)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const zoom = useUiZoomFactor()
+  const zoomRef = useRef(zoom)
+
+  useEffect(() => {
+    if (zoomRef.current === zoom) return
+    zoomRef.current = zoom
+    setOpen(false)
+  }, [zoom])
 
   const globalTarget = state.targets.find((target) => target.kind === 'global')
   const options = useMemo(() => {
@@ -79,12 +89,12 @@ export function AgentsManagerMenu({
   const openMenu = () => {
     const rect = triggerRef.current?.getBoundingClientRect()
     if (rect) {
-      const width = 264
+      const width = 264 * zoom
       const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
-      const estimated = options.length * 58 + 12
+      const estimated = (options.length * 58 + 12) * zoom
       const below = window.innerHeight - rect.bottom
       const top = below >= estimated + 10 ? rect.bottom + 7 : Math.max(8, rect.top - estimated - 8)
-      setPlacement({ left, top })
+      setPlacement({ left: left / zoom, top: top / zoom })
     }
     setActive(0)
     setOpen(true)
@@ -877,23 +887,20 @@ export function AgentsManager({
                               </div>
                             )}
                             <div className="dsh-rk-agentcard-meta">
-                              <label className="dsh-rk-agentcard-select">
+                              <div className="dsh-rk-agentcard-select">
                                 <span>{t('agents.cardCategory')}</span>
-                                <span className="dsh-rk-native-select is-small">
-                                  <select
-                                    value={card.categoryId ?? ''}
-                                    disabled={!card.include || copying}
-                                    aria-label={t('agents.cardCategory')}
-                                    onChange={(event) => updateCard(card.key, { categoryId: event.target.value === '' ? null : event.target.value })}
-                                  >
-                                    <option value="">{t('agents.cardUncategorized')}</option>
-                                    {state.categories.map((category) => (
-                                      <option key={category.id} value={category.id}>{category.name}</option>
-                                    ))}
-                                  </select>
-                                  <Icon name="chevron" size={11} />
-                                </span>
-                              </label>
+                                <SelectMenu
+                                  className="is-small"
+                                  ariaLabel={t('agents.cardCategory')}
+                                  value={card.categoryId ?? ''}
+                                  disabled={!card.include || copying}
+                                  options={[
+                                    { value: '', label: t('agents.cardUncategorized') },
+                                    ...state.categories.map((category) => ({ value: category.id, label: category.name })),
+                                  ]}
+                                  onChange={(next) => updateCard(card.key, { categoryId: next === '' ? null : next })}
+                                />
+                              </div>
                               <div className="dsh-rk-agentcard-tags">
                                 <span>{t('agents.cardTags')}</span>
                                 <div className="dsh-rk-tag-editor">
