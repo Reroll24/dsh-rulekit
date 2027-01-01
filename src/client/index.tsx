@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { PLUGIN_ID } from '../shared/constants.ts'
+import { hasCurrentSession, type SessionListLike } from '../shared/session.ts'
 import { App, type LocaleContext } from './App.tsx'
 import { QuickEntry } from './QuickEntry.tsx'
 import { translate } from './i18n.ts'
@@ -14,10 +15,23 @@ interface SlotContext extends LocaleContext {
   }
 }
 
-function MainPage(props: { clientContext?: SlotContext } & Record<string, unknown>): ReactNode {
+type UseSessions = <T>(selector: (state: SessionListLike) => T) => T
+
+const EMPTY_SESSION_LIST: SessionListLike = { byId: {} }
+
+function selectEmptySessions<T>(selector: (state: SessionListLike) => T): T {
+  return selector(EMPTY_SESSION_LIST)
+}
+
+function MainPage(props: {
+  clientContext?: SlotContext
+  useSessions?: UseSessions
+} & Record<string, unknown>): ReactNode {
   const ctx = props.clientContext
+  const selectSessions = props.useSessions ?? selectEmptySessions
+  const canReturnToSession = selectSessions((state) => hasCurrentSession(state))
   if (!ctx) return <div />
-  return <App ctx={ctx} />
+  return <App ctx={ctx} canReturnToSession={canReturnToSession} />
 }
 
 function EntryIcon(props: { size?: number; active?: boolean }): ReactNode {
