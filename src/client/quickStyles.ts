@@ -113,6 +113,39 @@ export const QUICK_CSS = `
 .dsh-rk-qe-foot-hint { flex: 1 1 auto; min-width: 0; }
 .dsh-rk-qe-modal-foot .dsh-rk-btn { flex: none; }
 
+/* Quick entry · AGENTS.md preview menu + stacked read-only preview */
+.dsh-rk-qe-agents-menu {
+  width: 300px;
+  max-width: calc((100vw - 16px) / var(--rk-zoom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dsh-rk-qe-agents-menu .dsh-rk-agents-menu-text { flex: 1 1 auto; }
+.dsh-rk-qe-agents-menu .dsh-rk-agents-menu-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsh-rk-qe-agents-menu .dsh-rk-agents-menu-text small { max-width: none; }
+.dsh-rk-qe-agents-group {
+  padding: 8px 9px 4px;
+  margin-top: 4px;
+  border-top: 1px solid #23262d;
+  color: var(--rk-faint);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsh-rk-qe-agents-group:first-child { margin-top: 0; padding-top: 3px; border-top: 0; }
+.dsh-rk-qep-backdrop { z-index: 4700; }
+.dsh-rk-qep-modal {
+  width: min(780px, calc((100vw - 32px) / var(--rk-zoom)));
+  max-height: min(calc(88vh / var(--rk-zoom)), 840px);
+  container-type: inline-size;
+}
+.dsh-rk-qep-body { min-height: 180px; }
+.dsh-rk-qep-pane { display: flex; flex-direction: column; }
+.dsh-rk-qep-pane .dsh-rk-mdpane-body { min-height: 120px; max-height: min(calc(56vh / var(--rk-zoom)), 600px); }
+
 @media (max-width: 900px) {
   .dsh-rk-qe-modal {
     width: calc((100vw - 24px) / var(--rk-zoom));
@@ -133,6 +166,7 @@ export const QUICK_CSS = `
     height: min(860px, calc((100vh - 16px) / var(--rk-zoom)));
     height: min(860px, calc((100dvh - 16px) / var(--rk-zoom)));
   }
+  .dsh-rk-qep-modal { width: calc((100vw - 16px) / var(--rk-zoom)); }
 }
 @container (max-width: 620px) {
   .dsh-rk-qe-dialog-head { padding: 13px 12px 11px 14px; gap: 8px; flex-wrap: wrap; }
@@ -140,6 +174,8 @@ export const QUICK_CSS = `
   .dsh-rk-qe-modal-body { padding: 10px 10px 12px; }
   .dsh-rk-qe-modal-foot { padding: 9px 12px; flex-wrap: wrap; }
   .dsh-rk-qe-foot-hint { flex-basis: 100%; }
+  .dsh-rk-qep-modal .dsh-rk-agents-head { flex-wrap: nowrap; }
+  .dsh-rk-qep-modal .dsh-rk-agents-head-actions { width: auto; justify-content: flex-end; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dsh-rk-qe-trigger { transition: none; }

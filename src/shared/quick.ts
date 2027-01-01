@@ -25,7 +25,7 @@ function pathKey(input: string): string {
   return path
 }
 
-function isRootAgentsFile(target: TargetView): boolean {
+export function isRootAgentsFile(target: TargetView): boolean {
   return target.relativePath.replace(/\\/gu, '/').toLowerCase() === 'agents.md'
 }
 
@@ -67,6 +67,50 @@ export function resolveQuickTarget(state: Pick<AppState, 'targets'>, cwd: string
     }
   }
   return { target: global, matchedWorkspace: false }
+}
+
+export interface QuickAgentsGroup {
+  label: string
+  targets: TargetView[]
+}
+
+export interface QuickAgentsMenuData {
+  global: TargetView | null
+  workspace: QuickAgentsGroup | null
+}
+
+function sameWorkspace(a: TargetView, b: TargetView): boolean {
+  const aPath = typeof a.workspacePath === 'string' && a.workspacePath.trim() !== '' ? pathKey(a.workspacePath) : ''
+  const bPath = typeof b.workspacePath === 'string' && b.workspacePath.trim() !== '' ? pathKey(b.workspacePath) : ''
+  if (aPath !== '' && bPath !== '') return aPath === bPath
+  const aId = typeof a.workspaceId === 'string' ? a.workspaceId.trim() : ''
+  const bId = typeof b.workspaceId === 'string' ? b.workspaceId.trim() : ''
+  return aId !== '' && aId === bId
+}
+
+function compareAgentsTargets(a: TargetView, b: TargetView): number {
+  const aRoot = isRootAgentsFile(a)
+  const bRoot = isRootAgentsFile(b)
+  if (aRoot && !bRoot) return -1
+  if (!aRoot && bRoot) return 1
+  return a.relativePath.localeCompare(b.relativePath)
+}
+
+/**
+ * AGENTS.md files offered by the quick-entry preview menu: the global file,
+ * then every workspace file discovered for the workspace of the quick
+ * target (root AGENTS.md first, subdirectory files by relative path). When
+ * the quick target falls back to the global file there is no workspace group.
+ */
+export function quickAgentsTargets(
+  state: Pick<AppState, 'targets'>,
+  target: TargetView | null,
+): QuickAgentsMenuData {
+  const global = state.targets.find((item) => item.kind === 'global') ?? null
+  if (target === null || target.kind !== 'workspace_file') return { global, workspace: null }
+  const siblings = state.targets.filter((item) => item.kind === 'workspace_file' && sameWorkspace(item, target))
+  const targets = (siblings.length > 0 ? siblings : [target]).slice().sort(compareAgentsTargets)
+  return { global, workspace: { label: target.workspaceLabel, targets } }
 }
 
 /**
