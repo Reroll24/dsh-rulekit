@@ -44,7 +44,13 @@ interface ToastState {
   scope: 'rules' | 'library'
 }
 
-export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
+export function App({
+  ctx,
+  canReturnToSession = false,
+}: {
+  ctx: LocaleContext
+  canReturnToSession?: boolean
+}): ReactNode {
   const t = useTranslator(ctx)
   const zoom = useUiZoomFactor()
   const [state, setState] = useState<AppState | null>(null)
@@ -113,6 +119,15 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
     const timer = window.setTimeout(() => setSidebarPulse(false), 1400)
     return () => window.clearTimeout(timer)
   }, [sidebarPulse])
+
+  const returnToSession = () => {
+    try {
+      const layout = ctx.get?.('layout') as { selectPanel?: (panelId: string | null) => void } | undefined
+      layout?.selectPanel?.(null)
+    } catch {
+      // Keep the workbench visible if the host layout cannot switch panels.
+    }
+  }
 
   const runOptimistic = async (operation: OptimisticOperation): Promise<void> => {
     if (busy) return
@@ -325,9 +340,17 @@ export function App({ ctx }: { ctx: LocaleContext }): ReactNode {
     <div className="dsh-rk-root" style={zoomStyle(zoom)}>
       <style>{CSS}</style>
       <header className="dsh-rk-pagehead">
-        <div className="dsh-rk-title-wrap">
-          <span className="dsh-rk-title-icon" aria-hidden="true"><RulekitIcon size={24} active={sidebarPulse} /></span>
-          <h1>{t('app.title')}</h1>
+        <div className="dsh-rk-pagehead-left">
+          {canReturnToSession ? (
+            <button type="button" className="dsh-rk-btn is-ghost dsh-rk-back-session" onClick={returnToSession}>
+              <span className="dsh-rk-back-icon" aria-hidden="true"><Icon name="arrow" size={13} /></span>
+              {t('app.backToSession')}
+            </button>
+          ) : null}
+          <div className="dsh-rk-title-wrap">
+            <span className="dsh-rk-title-icon" aria-hidden="true"><RulekitIcon size={24} active={sidebarPulse} /></span>
+            <h1>{t('app.title')}</h1>
+          </div>
         </div>
         <div className="dsh-rk-segment" role="tablist" aria-label={t('app.pagesLabel')}>
           <span className="dsh-rk-segment-thumb" data-page={page} aria-hidden="true" />
