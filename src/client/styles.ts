@@ -85,6 +85,13 @@ export const CSS = `
 .dsh-rk-pagehead-left { display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: wrap; row-gap: 8px; }
 .dsh-rk-back-session { gap: 5px; min-height: 32px; padding: 3px 10px 3px 8px; font-size: 12px; color: var(--rk-sub); }
 .dsh-rk-back-icon { display: inline-flex; transform: rotate(180deg); }
+@container (min-width: 1680px) {
+  .dsh-rk-back-session {
+    position: absolute;
+    top: 22px;
+    right: calc(50% + min(var(--rk-max), 100%) / 2 - 4px);
+  }
+}
 .dsh-rk-title-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .dsh-rk-title-icon { display: inline-flex; color: var(--rk-text); --dsw-alias-brand-primary: currentColor; --dsw-alias-bg-layer-1: var(--rk-bg); }
 .dsh-rk-pagehead h1 { margin: 0; font-size: 24px; line-height: 1.25; font-weight: 650; letter-spacing: -.02em; color: var(--rk-text); white-space: nowrap; }
