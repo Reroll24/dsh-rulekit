@@ -11,6 +11,7 @@ import { buildQuickGroups, resolveQuickTarget } from '../shared/quick.ts'
 import type { AppState, RuleView, TargetView } from '../shared/types.ts'
 import { api } from './api.ts'
 import { apiErrorMessage, useTranslator, type Translator } from './i18n.ts'
+import { QuickAgentsMenu, QuickAgentsPreview } from './QuickAgents.tsx'
 import { RuleWorkbench, type RuleWorkbenchActions } from './RuleWorkbench.tsx'
 import { QUICK_CSS } from './quickStyles.ts'
 import { CSS } from './styles.ts'
@@ -217,6 +218,7 @@ function QuickEntryDialog({
   const [writeStatus, setWriteStatus] = useState<WriteUiState>('idle')
   const [writeMessage, setWriteMessage] = useState('')
   const [toast, setToast] = useState<ToastState | null>(null)
+  const [agentsPreview, setAgentsPreview] = useState<TargetView | null>(null)
 
   const mountedRef = useRef(true)
   const busyRef = useRef(false)
@@ -225,6 +227,9 @@ function QuickEntryDialog({
   const toastTimerRef = useRef<number | null>(null)
   const stateRef = useRef<AppState | null>(null)
   stateRef.current = state
+  const agentsTriggerRef = useRef<HTMLButtonElement>(null)
+  const agentsPreviewRef = useRef<TargetView | null>(null)
+  agentsPreviewRef.current = agentsPreview
 
   const clearToastTimer = useCallback(() => {
     if (toastTimerRef.current !== null) {
@@ -267,9 +272,16 @@ function QuickEntryDialog({
     onClose()
   }, [onClose])
 
+  const closeAgentsPreview = useCallback(() => {
+    setAgentsPreview(null)
+    window.requestAnimationFrame(() => agentsTriggerRef.current?.focus({ preventScroll: true }))
+  }, [])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
+      // The stacked preview handles its own Escape and returns focus to the menu trigger.
+      if (agentsPreviewRef.current !== null) return
       event.preventDefault()
       closeDialog()
     }
@@ -379,6 +391,7 @@ function QuickEntryDialog({
   }
 
   return (
+    <>
     <Portal>
       <div
         className="dsh-rk-modal-backdrop dsh-rk-qe-backdrop"
@@ -406,6 +419,16 @@ function QuickEntryDialog({
               </div>
             </div>
             <div className="dsh-rk-qe-head-tail">
+              {state !== null && target !== null ? (
+                <QuickAgentsMenu
+                  state={state}
+                  t={t}
+                  currentTarget={target}
+                  busy={busy}
+                  triggerRef={agentsTriggerRef}
+                  onChoose={setAgentsPreview}
+                />
+              ) : null}
               <span className={cx('dsh-rk-write-status', statusClass)} role="status" aria-live="polite" title={writeMessage}>
                 {writeStatus === 'writing' ? <span className="dsh-rk-spinner is-small" /> : <i className="dsh-rk-write-dot" />}
                 {statusLabel}
@@ -495,5 +518,14 @@ function QuickEntryDialog({
         </div>
       ) : null}
     </Portal>
+    {agentsPreview ? (
+      <QuickAgentsPreview
+        key={agentsPreview.id}
+        target={agentsPreview}
+        t={t}
+        onClose={closeAgentsPreview}
+      />
+    ) : null}
+    </>
   )
 }
